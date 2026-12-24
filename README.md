@@ -10,6 +10,8 @@ Hungarian and German.
 Since version 6.0 the app is a full rewrite in Rust ([Tauri 2](https://tauri.app) and Svelte). Settings,
 history and the password of the earlier Python version carry over.
 
+More about the app: [raam989.github.io](https://raam989.github.io/apps/vid-ripper/)
+
 [Magyar leírás lent](#magyarul)
 
 ![Downloader](docs/downloader.png)
@@ -111,6 +113,8 @@ kiválasztod a minőséget, a többit az app intézi. A háttérben a
 
 A 6.0 változattól Rustban újraírt app ([Tauri 2](https://tauri.app) és Svelte). A korábbi
 Python változat beállításai, előzményei és jelszava átjönnek.
+
+Bővebben az appról: [raam989.github.io](https://raam989.github.io/hu/apps/vid-ripper/)
 
 ### Mit tud?
 
