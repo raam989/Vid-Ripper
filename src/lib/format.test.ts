@@ -1,3 +1,4 @@
+import { browserHelps, maybeWrongVideo } from "./format";
 // Tests of format.ts (ported from the Python tests test_parse_timecode, test_clip_suffix,
 // test_explain_error, test_is_youtube_url) and some new ones. Run: npm test
 import { describe, expect, it, vi } from "vitest";
@@ -89,5 +90,22 @@ describe("számok", () => {
     expect(formatSize(1024 * 1024 * 5, true)).toBe("5.0 MB");
     expect(formatSize(1024 * 1024 * 250, false)).toBe("~250 MB");
     expect(formatSize(1024 ** 3 * 2, true)).toBe("2.00 GB");
+  });
+});
+
+describe("böngészőablakos keresés", () => {
+  it("csak ismeretlen oldalnál ajánlja fel", () => {
+    expect(browserHelps("vr-no-video")).toBe(true);
+    expect(browserHelps("ERROR: [generic] Unable to extract flashvars")).toBe(true);
+    expect(browserHelps("ERROR: Unsupported URL: https://a.hu/x")).toBe(true);
+    expect(browserHelps("ERROR: [youtube] abc: Video unavailable")).toBe(false);
+    expect(browserHelps("ERROR: [generic] <urlopen error getaddrinfo failed>")).toBe(false);
+  });
+  it("a „Nem ez az?” link csak ott látszik, ahol a találat bizonytalan", () => {
+    const v = { extractor: "Generic", media_url: null, is_live: false };
+    expect(maybeWrongVideo("https://a.hu/video/1", v)).toBe(true);
+    expect(maybeWrongVideo("https://a.hu/film.mp4?x=1", v)).toBe(false);
+    expect(maybeWrongVideo("https://a.hu/video/1", { ...v, is_live: true })).toBe(false);
+    expect(maybeWrongVideo("https://vimeo.com/1", { ...v, extractor: "Vimeo" })).toBe(false);
   });
 });

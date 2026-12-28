@@ -2,11 +2,15 @@
   // The message or question dialog open now (dialogs.svelte.ts).
   import { closeChoice, closeDialog, currentDialog } from "../dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import VideoPickDialog from "./VideoPickDialog.svelte";
   const d = $derived(currentDialog());
 </script>
 
 {#if d}
   {#key d}
+  {#if d.kind === "videos" && d.videos}
+    <VideoPickDialog videos={d.videos} onresult={closeChoice} />
+  {:else}
   <Dialog onclose={() => closeDialog(false)}>
     <h2 class:error={d.tone === "error"}>{d.heading}</h2>
     <p>{d.message}</p>
@@ -22,6 +26,7 @@
       {/if}
     </div>
   </Dialog>
+  {/if}
   {/key}
 {/if}
 

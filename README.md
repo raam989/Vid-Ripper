@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src/lib/assets/about-banner.webp" alt="Vid-Ripper" width="720">
+</p>
+
 # Vid-Ripper
 
 (HUN below)
@@ -22,6 +26,8 @@ More about the app: [raam989.github.io](https://raam989.github.io/apps/vid-rippe
 - Save music as mp3 in the quality you choose
 - Playlists and whole channels, picking only the videos you want
 - Record live streams, even from the beginning (YouTube)
+- Smart video detection on unknown sites: filters out ads and picks the main video
+- Search in a browser window: if a page hides its video, start it there and the app finds it
 - Download just a selected part of a video
 - Subtitles
 - Cut sponsored segments from YouTube videos ([SponsorBlock](https://sponsor.ajay.app)), optionally with a short fade
@@ -32,6 +38,7 @@ More about the app: [raam989.github.io](https://raam989.github.io/apps/vid-rippe
 - Watch videos online without downloading them, in mpv
 - Searchable, sortable history that can be locked with a password
 - Add videos and music already on your computer to the Library, and find moved videos again
+- Create a new thumbnail from a random frame of the video
 - Warning when a link was already downloaded
 - Quick search menu (Cmd/Ctrl+K)
 - Four themes, dark and light mode
@@ -47,10 +54,10 @@ More about the app: [raam989.github.io](https://raam989.github.io/apps/vid-rippe
 Get the latest version from the [Releases page](../../releases/latest).
 
 **Mac** (Apple Silicon, macOS 15 or newer)
-1. Download `Vid-Ripper-…-Mac.dmg` (or `-Mac.zip`) and `install_mac.sh` into your Downloads folder.
-2. Open Terminal and run `bash ~/Downloads/install_mac.sh`. It copies the app to
-   Applications and removes the quarantine flag, so macOS lets the unsigned app start.
-   If you already dragged the app to Applications from the dmg, run it anyway.
+1. Download `Vid-Ripper-…-Mac.dmg`, open it, and drag the app to Applications.
+2. Open Terminal and run `xattr -cr "/Applications/Vid-Ripper.app"`. The app is not signed,
+   and this lets macOS start it. Repeat it after every update; the text file inside the dmg
+   describes this too.
 
 FFmpeg and mpv are included, nothing else needs to be installed.
 
@@ -122,6 +129,8 @@ Bővebben az appról: [raam989.github.io](https://raam989.github.io/hu/apps/vid-
 - Zene mentése mp3-ba, választható minőségben
 - Lejátszási listák és teljes csatornák, csak a kiválasztott videókkal
 - Élő adások felvétele, YouTube-on akár az adás elejétől
+- Okos videókeresés az ismeretlen oldalakon: kiszűri a reklámokat, és a fő videót választja
+- Keresés böngészőablakban: ha egy oldal elrejti a videóját, indítsd el ott, és az app megtalálja
 - Egy videónak csak a kijelölt része is letölthető
 - Feliratok
 - Szponzorált részek kivágása YouTube videókból ([SponsorBlock](https://sponsor.ajay.app)), akár rövid áttűnéssel
@@ -132,6 +141,7 @@ Bővebben az appról: [raam989.github.io](https://raam989.github.io/hu/apps/vid-
 - Videók megnézése letöltés nélkül, az mpv-ben
 - Kereshető, rendezhető előzmények, jelszavas védelemmel
 - A gépen lévő videók és zenék is a Könyvtárba tehetők, és az áthelyezett videók újra megtalálhatók
+- Új bélyegkép készítése a videó egy véletlen kockájából
 - Figyelmeztetés a már letöltött linkekre
 - Gyors keresőmenü (Cmd/Ctrl+K)
 - Négy téma, sötét és világos módban
@@ -143,10 +153,10 @@ Bővebben az appról: [raam989.github.io](https://raam989.github.io/hu/apps/vid-
 A legfrissebb változat a [Releases oldalon](../../releases/latest) van.
 
 **Mac** (Apple Silicon, macOS 15 vagy újabb)
-1. Töltsd le a `Vid-Ripper-…-Mac.dmg` (vagy `-Mac.zip`) és az `install_mac.sh` fájlt a Letöltések mappába.
-2. A Terminálban futtasd: `bash ~/Downloads/install_mac.sh`. Ez bemásolja az appot az
-   Alkalmazások közé, és leveszi róla a karantén jelölést, így a macOS elindítja az
-   aláírás nélküli appot. Ha az appot már áthúztad a dmg-ből, akkor is futtasd le.
+1. Töltsd le a `Vid-Ripper-…-Mac.dmg` fájlt, nyisd meg, és húzd az appot az Alkalmazások mappára.
+2. A Terminálban futtasd: `xattr -cr "/Applications/Vid-Ripper.app"`. Az app nincs aláírva,
+   ettől engedi elindítani a macOS. Minden frissítés után ismételd meg; ezt a dmg-ben lévő
+   szövegfájl is leírja.
 
 Az FFmpeg és az mpv benne van, mást nem kell telepíteni.
 

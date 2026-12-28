@@ -453,26 +453,61 @@ fn local_entry_from(path: &Path, p: &crate::sponsor::Probe, size: Option<u64>, n
     e
 }
 
+/// One frame as PNG from the given time (None: from the start). `cover`: the embedded cover is
+/// needed, not the picture of the video.
+fn grab_frame(path: &Path, seek: Option<f64>, cover: bool) -> Option<Vec<u8>> {
+    let ffmpeg = tools::find("ffmpeg")?;
+    let mut cmd = quiet_command(&ffmpeg.to_string_lossy());
+    cmd.args(["-v", "error"]);
+    if let Some(t) = seek {
+        cmd.args(["-ss", &format!("{t:.2}")]);
+    }
+    // the capital V skips the embedded cover
+    cmd.arg("-i")
+        .arg(path)
+        .args(["-map", if cover { "0:v:0" } else { "0:V:0" }, "-frames:v", "1", "-vf", "scale=640:-2", "-f", "image2pipe", "-c:v", "png", "-"]);
+    let out = crate::system::output_with_timeout(&mut cmd, crate::system::FRAME_LIMIT)?;
+    Some(out).filter(|d| !d.is_empty())
+}
+
+/// How varied the picture is (deviation of the brightness, 0-127): around 0 for a black or plain
+/// frame.
+fn frame_detail(data: &[u8]) -> f64 {
+    let Ok(img) = image::load_from_memory(data) else { return 0.0 };
+    let px: Vec<f64> = img.thumbnail(64, 64).to_luma8().pixels().map(|p| p.0[0] as f64).collect();
+    let mean = px.iter().sum::<f64>() / px.len().max(1) as f64;
+    (px.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / px.len().max(1) as f64).sqrt()
+}
+
+/// A random frame of the video (between 5 and 95%) as PNG. Tries again on a black or plain frame,
+/// and returns the best one in the end. None: no picture in it, or unreadable.
+pub fn random_frame(path: &Path) -> Option<Vec<u8>> {
+    let p = crate::sponsor::probe(path)?;
+    p.video.as_ref()?;
+    let mut best: Option<(f64, Vec<u8>)> = None;
+    for _ in 0..5 {
+        let mut r = [0u8; 4];
+        getrandom::fill(&mut r).ok()?;
+        let at = p.duration * (0.05 + 0.9 * u32::from_le_bytes(r) as f64 / u32::MAX as f64);
+        let Some(data) = grab_frame(path, Some(at), false) else { continue };
+        let detail = frame_detail(&data);
+        if best.as_ref().is_none_or(|(d, _)| detail > *d) {
+            best = Some((detail, data));
+        }
+        if detail >= 12.0 {
+            break;
+        }
+    }
+    best.map(|(_, d)| d).or_else(|| grab_frame(path, None, false))
+}
+
 /// Thumbnail from a frame of the video (at about 10%), for audio from the embedded cover. The saved
 /// image's name, or None.
 pub(crate) fn frame_thumb(path: &Path, p: &crate::sponsor::Probe) -> Option<String> {
-    let ffmpeg = tools::find("ffmpeg")?;
-    let grab = |seek: Option<f64>| -> Option<Vec<u8>> {
-        let mut cmd = quiet_command(&ffmpeg.to_string_lossy());
-        cmd.args(["-v", "error"]);
-        if let Some(t) = seek {
-            cmd.args(["-ss", &format!("{t:.2}")]);
-        }
-        cmd.arg("-i")
-            .arg(path)
-            .args(["-map", "0:v:0", "-frames:v", "1", "-vf", "scale=640:-2", "-f", "image2pipe", "-c:v", "png", "-"]);
-        let out = crate::system::output_with_timeout(&mut cmd, crate::system::FRAME_LIMIT)?;
-        Some(out).filter(|d| !d.is_empty())
-    };
     let data = if p.video.is_some() {
-        grab(Some(p.duration * 0.1)).or_else(|| grab(None))?
+        grab_frame(path, Some(p.duration * 0.1), false).or_else(|| grab_frame(path, None, false))?
     } else if p.cover.is_some() {
-        grab(None)?
+        grab_frame(path, None, true)?
     } else {
         return None;
     };
@@ -746,6 +781,14 @@ mod tests {
         let a = local_entry(&audio, "now").unwrap();
         assert_eq!(a["duration"], 3);
         assert!(a.get("thumb").is_none());
+        // random frame: most of the video is black, still the result is not; none for audio
+        let mostly_black = make(&["-f", "lavfi", "-i", "testsrc=duration=10:size=640x360:rate=25", "-vf",
+            "drawbox=t=fill:color=black:enable='lt(t,3)'"], "f.mp4");
+        assert!(frame_detail(&random_frame(&mostly_black).unwrap()) >= 12.0);
+        assert!(frame_detail(&grab_frame(&mostly_black, Some(1.0), false).unwrap()) < 2.0);
+        let frames: HashSet<Vec<u8>> = (0..4).filter_map(|_| random_frame(&video)).collect();
+        assert!(frames.len() > 1, "mindig ugyanaz a kocka");
+        assert!(random_frame(&audio).is_none() && random_frame(&dir.path().join("nincs.mp4")).is_none());
         assert_eq!(local_entry(&image, "now").unwrap_err(), "notmedia");
     }
 

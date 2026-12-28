@@ -18,6 +18,8 @@ use tauri::ipc::Channel;
 
 use crate::media;
 use crate::paths::log_error;
+use crate::sniff;
+use crate::browser;
 use crate::system::quiet_command;
 use crate::tools;
 use crate::IS_DEV;
@@ -178,7 +180,7 @@ fn error_text(stderr: &str) -> String {
 // ---------- fetching ----------
 
 /// What the UI gets about the fetched video (the full -J output can be hundreds of kB).
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub struct VideoInfo {
     kind: &'static str, // "video" or "playlist"
     url: String,
@@ -211,6 +213,18 @@ pub struct VideoInfo {
     /// live stream: is it live now, and when did it start (unix time)
     is_live: bool,
     started: Option<f64>,
+    /// if the page has several possible videos and it is not clear which one is needed: the videos
+    /// to choose from (the most likely first); else empty
+    choices: Vec<VideoInfo>,
+    /// for the picker dialog: a frame of the video (data: URL), the picture height and where the
+    /// file is
+    preview: Option<String>,
+    media_height: Option<i64>,
+    media_name: String,
+    /// headers needed to request the direct video link, if they differ from the address of the page
+    /// and the usual browser name (for a video found in the browser window)
+    referer: Option<String>,
+    user_agent: Option<String>,
 }
 
 fn summarize(url: &str, info: &Value, name_style: &str) -> VideoInfo {
@@ -252,8 +266,9 @@ fn summarize(url: &str, info: &Value, name_style: &str) -> VideoInfo {
         media_url: info.get("_vr_media_url").and_then(Value::as_str).map(String::from),
         entries: Vec::new(),
         capped: false,
-        is_live: info.get("is_live").and_then(Value::as_bool).unwrap_or(false) || media::s(info, "live_status") == "is_live",
+        is_live: is_live(info),
         started: media::num(info, "release_timestamp").or_else(|| media::num(info, "timestamp")),
+        ..Default::default()
     }
 }
 
@@ -298,6 +313,10 @@ fn run_json(
     serde_json::from_str(&json_line).map_err(|e| e.to_string())
 }
 
+fn is_live(info: &Value) -> bool {
+    info.get("is_live").and_then(Value::as_bool).unwrap_or(false) || media::s(info, "live_status") == "is_live"
+}
+
 /// Is it a playlist or channel.
 fn is_playlist(info: &Value) -> bool {
     media::s(info, "_type") == "playlist"
@@ -324,6 +343,13 @@ pub fn fetch(
     }
     if let Ok(info) = &first {
         if is_playlist(info) {
+            // an unknown site where yt-dlp saw several videos (an ad may be among them)
+            let seeds = sniff::page_videos(info);
+            if !seeds.is_empty()
+                && let Some(v) = find_on_page(running, fetch_id, url, cookie_browser, name_style, Some(info), seeds, on_message)?
+            {
+                return Ok(v);
+            }
             let mut info = info.clone();
             let mut entries = media::collect_playlist_entries(&info, PLAYLIST_MAX as usize);
             if entries.is_empty() {
@@ -339,15 +365,18 @@ pub fn fetch(
             v.entries = entries;
             return Ok(v);
         }
-        if !media::video_heights(info).0.is_empty() {
+        // a known site or a direct video link: the result of yt-dlp is certain. On an unknown site
+        // ("generic") the video found may be an ad, find_on_page checks this.
+        let generic = sniff::is_generic(info);
+        let sure = if generic { sniff::is_direct(info, url) || is_live(info) } else { !media::video_heights(info).0.is_empty() };
+        if sure {
             return Ok(summarize(url, info, name_style));
         }
     }
-    // yt-dlp found no proper video: look at the page source
-    let _ = on_message.send("\u{1}sniff".into());
-    let orig = first.as_ref().ok();
-    if let Some(better) = sniff_best(running, fetch_id, url, cookie_browser, orig)? {
-        return Ok(summarize(url, &better, name_style));
+    let orig = first.as_ref().ok().filter(|i| !is_playlist(i));
+    let seeds = orig.filter(|i| media::video_heights(i).1).cloned().into_iter().collect();
+    if let Some(v) = find_on_page(running, fetch_id, url, cookie_browser, name_style, orig, seeds, on_message)? {
+        return Ok(v);
     }
     match first {
         Ok(info) => Ok(summarize(url, &info, name_style)),
@@ -357,10 +386,11 @@ pub fn fetch(
 
 /// Text of a page (for media sniffing), at most 3 MB.
 fn fetch_page(url: &str, referer: Option<&str>) -> Option<String> {
-    let mut req = ureq::get(url).header(
-        "User-Agent",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-    );
+    let mut req = ureq::get(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .header("User-Agent", sniff::USER_AGENT);
     if let Some(r) = referer {
         req = req.header("Referer", r);
     }
@@ -385,54 +415,152 @@ fn page_title_from_url(url: &str) -> String {
     name.chars().take(80).collect()
 }
 
-/// If yt-dlp does not know the site, look for the real video link in the page. Returns the best
-/// match (highest resolution, longest), or None.
-fn sniff_best(
+/// Finds the main video on an unknown site. `seeds` is yt-dlp's own result (may be empty), `base`
+/// is the data of the page (title, uploader). They are ranked together with the links found in the
+/// page's code (`sniff::decide`); if it is not clear which is the main video, `choices` holds the
+/// options. None if there is no usable video.
+#[allow(clippy::too_many_arguments)]
+fn find_on_page(
     running: &Running,
     fetch_id: &str,
     page_url: &str,
     cookie_browser: &str,
-    orig: Option<&Value>,
-) -> Result<Option<Value>, String> {
-    let candidates: Vec<String> = media::sniff_media_urls(fetch_page, page_url, 6).into_iter().take(5).collect();
-    let score = |i: &Value| {
-        let (h, has) = media::video_heights(i);
-        (h.first().copied().unwrap_or(0), i64::from(has), (media::num(i, "duration").unwrap_or(0.0) * 1000.0) as i64)
-    };
-    let mut best: Option<(String, Value)> = None;
-    let mut best_score = orig.map(score).unwrap_or((-1, -1, -1));
-    for cand in candidates {
-        let referer = format!("Referer:{page_url}");
-        match run_json(running, fetch_id, &cand, cookie_browser, &["--add-headers", &referer], None) {
+    name_style: &str,
+    base: Option<&Value>,
+    seeds: Vec<Value>,
+    on_message: &Channel<String>,
+) -> Result<Option<VideoInfo>, String> {
+    let _ = on_message.send("\u{1}sniff".into());
+    let single = base.is_some_and(|b| !is_playlist(b));
+    let scan = sniff::scan_page(fetch_page, page_url, 6);
+    // the single result of yt-dlp comes from an ad server: that is surely not the wanted video
+    let ad = single && seeds.iter().any(|i| sniff::is_ad_url(&sniff::media_url_of(i)));
+    let mut cands: Vec<sniff::Candidate> = seeds
+        .into_iter()
+        .map(|info| sniff::Candidate::new(sniff::media_url_of(&info), info, &scan, true).with_referer(page_url))
+        .filter(|c| !sniff::is_ad_url(&c.url))
+        .collect();
+    let check = || if running.is_cancelled(fetch_id) { Err("cancelled".to_string()) } else { Ok(()) };
+    check()?;
+    sniff::measure(&mut cands);
+    check()?;
+    // there is no video behind the link yt-dlp found: it could not be downloaded either
+    let fake = ad || single && cands.iter().any(|c| c.bogus);
+    cands.retain(|c| !c.bogus);
+    if single && let Some(c) = cands.first().filter(|c| sniff::trusted(c, scan.duration)) {
+        return Ok(Some(build_info(c, base, &scan.title, page_url, name_style, true)));
+    }
+    let known = cands.len();
+    let referer = format!("Referer:{page_url}");
+    let fresh: Vec<&String> = scan.urls.iter().filter(|u| !cands.iter().any(|c| sniff::same_file(&c.url, u))).take(6).collect();
+    let mut found = Vec::new();
+    for url in fresh {
+        match run_json(running, fetch_id, url, cookie_browser, &["--add-headers", &referer], None) {
             Err(e) if e == "cancelled" => return Err(e),
             Err(_) => continue,
+            Ok(info) if is_playlist(&info) || !media::video_heights(&info).1 => continue,
+            Ok(info) => found.push(sniff::Candidate::new(url.clone(), info, &scan, false).with_referer(page_url)),
+        }
+    }
+    cands.extend(found);
+    sniff::measure(&mut cands[known..]);
+    check()?;
+    cands.retain(|c| !c.bogus);
+    let (order, clear) = sniff::decide(&cands, scan.duration);
+    let Some(&best) = order.first() else {
+        return if fake { Err(NO_VIDEO.into()) } else { Ok(None) };
+    };
+    let build = |i: usize| build_info(&cands[i], base, &scan.title, page_url, name_style, single);
+    let mut out = build(best);
+    if !clear {
+        let picked: Vec<&sniff::Candidate> = order.iter().map(|i| &cands[*i]).collect();
+        let previews = sniff::previews(&picked);
+        check()?;
+        out.choices = order.iter().map(|i| build(*i)).collect();
+        for (v, p) in out.choices.iter_mut().zip(previews) {
+            v.preview = p;
+        }
+    }
+    Ok(Some(out))
+}
+
+/// The details of the video(s) chosen in the browser window, in the same form as those of `fetch`.
+pub fn from_browser(running: &Running, id: &str, link: &str, mut found: browser::Found, cookie_browser: &str, name_style: &str) -> Result<VideoInfo, String> {
+    let mut error = NO_VIDEO.to_string();
+    let mut good = Vec::new();
+    for mut c in std::mem::take(&mut found.candidates) {
+        let referer = format!("Referer:{}", c.referer);
+        match run_json(running, id, &c.url, cookie_browser, &["--add-headers", &referer, "--user-agent", &c.user_agent], None) {
+            Err(e) if e == "cancelled" => return Err(e),
+            Err(e) => error = e,
+            Ok(info) if is_playlist(&info) || !media::video_heights(&info).1 => {}
             Ok(info) => {
-                if is_playlist(&info) || !media::video_heights(&info).1 {
-                    continue;
-                }
-                let sc = score(&info);
-                if sc > best_score {
-                    best_score = sc;
-                    best = Some((cand, info));
-                }
+                c.info = info;
+                good.push(c);
             }
         }
     }
-    let Some((cand, mut info)) = best else { return Ok(None) };
-    if let Some(o) = orig {
-        for key in ["title", "uploader", "upload_date", "thumbnail", "duration"] {
-            let has_orig = o.get(key).is_some_and(|v| !v.is_null() && v != "" && v != 0);
-            if has_orig && (key != "duration" || media::num(&info, key).is_none()) {
-                info[key] = o[key].clone();
-            }
+    let build = |c: &sniff::Candidate| {
+        let mut v = build_info(c, None, &found.title, link, name_style, false);
+        if v.thumbnail.is_empty() {
+            v.thumbnail = found.image.clone();
         }
+        v.referer = Some(c.referer.clone()).filter(|r| !r.is_empty());
+        v.user_agent = Some(c.user_agent.clone()).filter(|u| !u.is_empty());
+        v
+    };
+    let Some(first) = good.first() else {
+        log_error("böngészőablak", &error);
+        return Err(error);
+    };
+    let mut out = build(first);
+    if !found.clear && good.len() > 1 {
+        let previews = sniff::previews(&good.iter().collect::<Vec<_>>());
+        out.choices = good.iter().map(&build).collect();
+        for (v, p) in out.choices.iter_mut().zip(previews) {
+            v.preview = p;
+        }
+    }
+    Ok(out)
+}
+
+/// The link the page advertises as a video is not a video, and there is nothing else (the UI
+/// explains it).
+const NO_VIDEO: &str = "vr-no-video";
+
+/// The details of a found video for the UI: the title, uploader and picture are those of the page,
+/// the length is that of the video. `single`: yt-dlp found a single video, so it is downloaded with
+/// the link of the page.
+fn build_info(c: &sniff::Candidate, base: Option<&Value>, page_title: &str, page_url: &str, name_style: &str, single: bool) -> VideoInfo {
+    let mut info = c.info.clone();
+    for key in ["title", "uploader", "upload_date", "thumbnail"] {
+        if let Some(v) = base.and_then(|b| b.get(key)).filter(|v| !v.is_null() && *v != "") {
+            info[key] = v.clone();
+        }
+    }
+    // the own title of a video found in the code is only its file name (e.g. "763")
+    if !c.seed && base.is_none_or(|b| media::s(b, "title").is_empty()) && !page_title.is_empty() {
+        info["title"] = Value::from(page_title);
+    }
+    if let Some(d) = c.duration {
+        info["duration"] = Value::from(d);
     }
     let title = media::s(&info, "title").to_lowercase();
     if title.is_empty() || title.ends_with(".m3u8") || title.ends_with(".mp4") {
         info["title"] = Value::String(page_title_from_url(page_url));
     }
-    info["_vr_media_url"] = Value::String(cand);
-    Ok(Some(info))
+    if !(c.seed && single) {
+        info["_vr_media_url"] = Value::String(c.url.clone());
+    }
+    let mut v = summarize(page_url, &info, name_style);
+    v.media_height = c.height;
+    // a single file of unknown quality: the measured height is shown and goes into the file name
+    // (the format selector accepts videos of unknown height too)
+    if v.heights.is_empty() && v.has_video {
+        v.heights.extend(c.height);
+    }
+    v.media_name = sniff::short_name(&c.url);
+    v
 }
 
 // ---------- temporary folders ----------
@@ -519,6 +647,10 @@ pub struct JobSpec {
     /// for a video link found in a page: the page URL
     #[serde(default)]
     pub referer: Option<String>,
+    /// for a video found in the browser window: the browser's name (the server may tie the link to
+    /// it)
+    #[serde(default)]
+    pub user_agent: Option<String>,
     #[serde(default)]
     pub name_style: String,
     /// SponsorBlock: (mode, categories) if requested; mode: "remove", "fade", "mark"
@@ -715,6 +847,9 @@ fn job_args(job: &JobSpec, with_sub: bool, progress_file: &Path) -> Vec<String> 
     if let Some(r) = &job.referer {
         a.push("--add-headers".into());
         a.push(format!("Referer:{r}"));
+    }
+    if let Some(ua) = &job.user_agent {
+        a.extend(["--user-agent".into(), ua.clone()]);
     }
     // SponsorBlock: yt-dlp does the plain cut and the marking; the cut with fades runs after the
     // download with our own processing (always a plain cut for HDR)
@@ -973,7 +1108,7 @@ fn failure_details(recent: &std::collections::VecDeque<String>, stderr: &str) ->
 
 /// At the end of the task Running forgets its marks (Drop also runs if the function returns early
 /// with an error).
-struct Finish<'a>(&'a Running, &'a str);
+pub(crate) struct Finish<'a>(pub &'a Running, pub &'a str);
 
 impl Drop for Finish<'_> {
     fn drop(&mut self) {
@@ -1317,6 +1452,123 @@ mod tests {
         let info = fetch(&running, "pl", "https://www.youtube.com/playlist?list=PLzMcBGfZo4-kCLWnGmK0jUBmGLaJxvi4j", "Nincs", "date_title", &ch).unwrap();
         println!("lista: {} | {} videó, első: {:?}", info.title, info.entries.len(), info.entries.first().map(|e| &e.title));
         assert_eq!(info.kind, "playlist");
+    }
+
+    /// Unknown sites: choosing the main video next to ads, from our own small web server, with the
+    /// real yt-dlp and ffprobe (no internet needed):
+    /// cargo test fo_video_oldalon -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn fo_video_oldalon() {
+        use std::io::{BufRead, BufReader, Write};
+        tools::use_debug_tools();
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = tools::find("ffmpeg").unwrap();
+        for (name, secs, size) in [("spot", 15, "1920x1080"), ("film", 300, "640x360"), ("masik", 250, "640x360")] {
+            let ok = quiet_command(&ffmpeg.to_string_lossy())
+                .args(["-v", "error", "-f", "lavfi", "-i", &format!("testsrc=s={size}:r=5:d={secs}"), "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+                .arg(dir.path().join(format!("{name}.mp4"))).status().unwrap().success();
+            assert!(ok);
+        }
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let root = format!("http://{}", server.local_addr().unwrap());
+        let (files, r2) = (dir.path().to_path_buf(), root.clone());
+        std::thread::spawn(move || for conn in server.incoming().flatten() {
+            let (files, root) = (files.clone(), r2.clone());
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                let mut lines = BufReader::new(conn.try_clone().unwrap()).lines().map_while(Result::ok);
+                let first = lines.next().unwrap_or_default();
+                let mut from = 0;
+                for l in lines.take_while(|l| !l.is_empty()) {
+                    if let Some(r) = l.to_lowercase().strip_prefix("range: bytes=") {
+                        from = r.split('-').next().unwrap().parse().unwrap_or(0);
+                    }
+                }
+                let path = first.split(' ').nth(1).unwrap_or("/").trim_start_matches('/').to_string();
+                let page = |body: &str| Some(("text/html", format!("<html><head><title>Teszt oldal</title></head><body>{body}</body></html>").replace("ROOT", &root).into_bytes()));
+                let found = match path.as_str() {
+                    // yt-dlp sees the <video> ad, the film is only in a script variable
+                    "reklam" => page(r#"<video src="ROOT/spot.mp4"></video><script>var p={"u":"ROOT\/film.mp4"}</script>"#),
+                    "ketto" => page(r#"<script>var a="ROOT/film.mp4", b="ROOT/masik.mp4", c="ROOT/spot.mp4"</script>"#),
+                    "jsonld" => page(r#"<script type="application/ld+json">{"@type":"VideoObject","name":"x","contentUrl":"ROOT/masik.mp4","duration":"PT4M10S"}</script><script>var a="ROOT/film.mp4"</script>"#),
+                    "tobb" => page(r#"<video src="ROOT/spot.mp4"></video><video src="ROOT/film.mp4"></video>"#),
+                    "hamis" => page(r#"<meta property="og:video" content="ROOT/hamis.mp4"><p>x</p>"#),
+                    "hamis.mp4" => page("nem video"),
+                    "token" => page(r#"<meta property="og:title" content="Tokenes film"><script>var u='ROOT/film.mp4/?t=1', k='ROOT/kep.mp4/?t=2'</script>"#),
+                    "film.mp4/?t=1" => std::fs::read(files.join("film.mp4")).ok().map(|d| ("video/mp4", d)),
+                    "kep.mp4/?t=2" => Some(("image/gif", b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec())),
+                    "csakreklam" => page(r#"<video src="ROOT/spot.mp4"></video>"#),
+                    f => std::fs::read(files.join(f)).ok().map(|d| ("video/mp4", d)),
+                };
+                let (status, kind, data) = found.map_or(("404 Not Found", "text/plain", Vec::new()), |(k, d)| (if from > 0 { "206 Partial Content" } else { "200 OK" }, k, d));
+                let from = from.min(data.len());
+                let range = if from > 0 { format!("Content-Range: bytes {from}-{}/{}\r\n", data.len() - 1, data.len()) } else { String::new() };
+                let _ = write!(conn, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\n{range}Content-Length: {}\r\nConnection: close\r\n\r\n", data.len() - from);
+                if !first.starts_with("HEAD") {
+                    let _ = conn.write_all(&data[from..]);
+                }
+            });
+        });
+        let running = Running::default();
+        let get = |page: &str| {
+            let ch: Channel<String> = Channel::new(|_| Ok(()));
+            let t = Instant::now();
+            let v = fetch(&running, page, &format!("{root}/{page}"), "Nincs", "title", &ch).unwrap();
+            println!("{page}: {} {:?} {:?} {:?} media={:?} választható={:?} ({:.1} mp)", v.kind, v.title, v.duration, v.media_height, v.media_url,
+                v.choices.iter().map(|c| (&c.media_name, c.duration, c.preview.is_some())).collect::<Vec<_>>(), t.elapsed().as_secs_f64());
+            v
+        };
+        let film = Some(format!("{root}/film.mp4"));
+        let v = get("reklam");
+        assert!(v.media_url == film && v.choices.is_empty() && v.duration == Some(300.0));
+        let v = get("ketto");
+        assert!(v.media_url == film && v.choices.len() >= 2 && v.choices.iter().all(|c| c.preview.is_some()));
+        let v = get("jsonld");
+        assert!(v.media_url == Some(format!("{root}/masik.mp4")) && v.choices.is_empty());
+        let v = get("tobb");
+        assert!(v.kind == "video" && v.media_url == film && v.choices.is_empty());
+        let v = get("csakreklam");
+        assert!(v.kind == "video" && v.duration == Some(15.0));
+        let v = get("token");
+        assert!(v.media_url == Some(format!("{root}/film.mp4/?t=1")) && v.choices.is_empty() && v.title == "Tokenes film");
+        let ch: Channel<String> = Channel::new(|_| Ok(()));
+        assert_eq!(fetch(&running, "hamis", &format!("{root}/hamis"), "Nincs", "title", &ch).err().as_deref(), Some(NO_VIDEO));
+        let v = get("film.mp4");
+        assert!(v.kind == "video" && v.media_url.is_none());
+    }
+
+    /// Fetching and fully downloading any page the way the app does it:
+    /// VR_TEST_URL=https://... cargo test oldal_letoltes -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn oldal_letoltes() {
+        tools::use_debug_tools();
+        let Ok(url) = std::env::var("VR_TEST_URL") else { return println!("VR_TEST_URL hiányzik") };
+        let running = Running::default();
+        let ch: Channel<String> = Channel::new(|_| Ok(()));
+        let v = match fetch(&running, "t", &url, "Nincs", "title", &ch) {
+            Ok(v) => v,
+            Err(e) => return println!("lekérés: HIBA {e}"),
+        };
+        println!("lekérés: {} | {:?} mp | {:?} | {:?} | választható: {}", v.title, v.duration, v.heights, v.media_url, v.choices.len());
+        let dir = tempfile::tempdir().unwrap();
+        let last = Arc::new(Mutex::new(String::new()));
+        let l2 = last.clone();
+        let ch = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(j) = body { *l2.lock().unwrap() = j }
+            Ok(())
+        });
+        let job = JobSpec {
+            id: "t2".into(), referer: v.media_url.as_ref().map(|_| url.clone()), url: v.media_url.unwrap_or(url),
+            folder: dir.path().to_string_lossy().into(), basename: "teszt".into(), height: v.heights.first().copied(),
+            cookie_browser: "Nincs".into(), temp_local: true, embed_meta: true, ..Default::default()
+        };
+        run_job(&running, job, ch, &|b: &str| b.to_string());
+        println!("letöltés: {}", last.lock().unwrap());
+        assert!(last.lock().unwrap().contains("\"done\""));
+        let p = crate::sponsor::probe(&dir.path().join("teszt.mp4")).unwrap();
+        println!("kész fájl: {:.1} mp", p.duration);
     }
 
     /// Live recording and stop with saving (needs network and a running live stream): cargo test

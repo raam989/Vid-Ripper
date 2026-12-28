@@ -1,10 +1,11 @@
 // Dialogs in one place. The caller can wait for the answer: `if (await confirm(...))`. One dialog
 // shows at a time; a new question that comes meanwhile waits in a queue and appears after the
 // previous one closes (so no answer is lost).
+import type { VideoInfo } from "./fetcher.svelte";
 import { t } from "./i18n";
 
 export interface DialogState {
-  kind: "message" | "confirm" | "choice";
+  kind: "message" | "confirm" | "choice" | "videos";
   heading: string;
   message: string;
   yes: string;
@@ -14,7 +15,9 @@ export interface DialogState {
   tone: string;
   /** "choice": the button labels, left to right (the last one is the main button) */
   choices?: string[];
-  /** confirm/message: true/false; choice: the index of the button (-1: closed) */
+  /** "videos": the videos to choose from (VideoPickDialog) */
+  videos?: VideoInfo[];
+  /** confirm/message: true/false; choice, videos: the index of the button or video (-1: closed) */
   resolve: (v: boolean | number) => void;
 }
 
@@ -33,6 +36,14 @@ export function choose(heading: string, message: string, buttons: string[]): Pro
   return new Promise((resolve) => dialogs.queue.push({
     kind: "choice", heading, message, yes: "", no: "", danger: false, tone: "", choices: buttons,
     resolve: (v) => resolve(typeof v === "number" ? v : -1),
+  }));
+}
+
+/** When a page has several possible videos: the chosen one, or null if the dialog was closed. */
+export function pickVideo(videos: VideoInfo[]): Promise<VideoInfo | null> {
+  return new Promise((resolve) => dialogs.queue.push({
+    kind: "videos", heading: "", message: "", yes: "", no: "", danger: false, tone: "", videos,
+    resolve: (v) => resolve(typeof v === "number" ? (videos[v] ?? null) : null),
   }));
 }
 

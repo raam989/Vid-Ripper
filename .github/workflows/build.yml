@@ -2,6 +2,8 @@
 # Started by hand (Actions tab, Build, Run workflow). The packages go to Releases, one release per
 # version (v + APP_VERSION in src-tauri/src/lib.rs); a dev version shows as a prerelease. A new
 # build of the same version replaces the files.
+# The release is made as a hidden draft, and becomes visible only when the packages of all three
+# systems are uploaded (the publish job); if a build fails, it stays a draft.
 name: Build
 
 on:
@@ -11,12 +13,43 @@ on:
         description: "Upload to Releases (no = test build only, the packages stay in Actions for 3 days)"
         type: boolean
         default: true
+      publish:
+        description: "Publish the release when every package is uploaded (no = it stays a draft, publish it by hand)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 jobs:
+  # One job creates the draft, before the builds: GitHub allows several drafts for the same tag, so
+  # the parallel builds would each make their own.
+  draft:
+    if: ${{ inputs.release }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(sed -n 's/^pub const APP_VERSION: &str = "\(.*\)";/\1/p' src-tauri/src/lib.rs)
+          NAME=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          TAG="v$VER"; PRE=""
+          case "$VER" in *-dev*) PRE="--prerelease";; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "This release already exists: $TAG"
+          else
+            # the release notes (English and Hungarian): what's new from the app's own list, and the
+            # installation guide for all three systems (scripts/release-notes.mjs)
+            node scripts/release-notes.mjs "$VER" "$NAME" > notes.md
+            gh release create "$TAG" --draft --title "$NAME $VER" --notes-file notes.md --target "$GITHUB_SHA" $PRE
+          fi
+
   build:
+    needs: draft
+    # in a test build (release = no) the draft job is skipped, the build must still run
+    if: ${{ !cancelled() && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -124,12 +157,9 @@ jobs:
           mkdir -p out
           B=src-tauri/target/release/bundle
           if [ "$RUNNER_OS" = "macOS" ]; then
-            ditto -c -k --keepParent "$B/macos/$NAME.app" "out/$PREFIX-$VER-Mac.zip"
-            cp "$B"/dmg/*.dmg "out/$PREFIX-$VER-Mac.dmg"
-            # installer: copies to Applications and removes the quarantine flag (unsigned app)
-            INST=install_mac.sh; case "$VER" in *-dev*) INST=install_mac_dev.sh;; esac
-            sed -e "s/^APP_NAME=.*/APP_NAME=\"$NAME\"/" -e "s/^ZIP_PREFIX=.*/ZIP_PREFIX=\"$PREFIX\"/" \
-              scripts/install_mac.sh > "out/$INST"
+            # only a dmg for Mac; an installation guide goes into it next to the app (the app is not
+            # signed, so an xattr command is needed after dragging it to Applications)
+            bash scripts/dmg-readme.sh "$B"/dmg/*.dmg "$NAME" "out/$PREFIX-$VER-Mac.dmg"
           elif [ "$RUNNER_OS" = "Windows" ]; then
             cp "$B"/nsis/*.exe "out/$PREFIX-$VER-Windows-Setup.exe"
             # portable zip: only the app exe at the top (it starts the app), the tools in the tools
@@ -198,12 +228,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER="${{ steps.ver.outputs.ver }}"; NAME="${{ steps.ver.outputs.name }}"
-          TAG="v$VER"; PRE=""
-          INST=install_mac.sh
-          case "$VER" in *-dev*) PRE="--prerelease"; INST=install_mac_dev.sh;; esac
-          # the release notes (English and Hungarian): what's new from the app's own list, and the
-          # installation guide for all three systems (scripts/release-notes.mjs)
-          node scripts/release-notes.mjs "$VER" "$NAME" "$INST" > notes.md
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$NAME $VER" --notes-file notes.md --target "$GITHUB_SHA" $PRE || true
-          gh release upload "$TAG" out/* --clobber
+          gh release upload "v${{ steps.ver.outputs.ver }}" out/* --clobber
+
+  # Runs only if all three builds succeeded (also after the Mac build re-run by retry-mac.yml). The
+  # tag of a draft is created now, so the commit it points to must be given here too.
+  publish:
+    needs: build
+    if: ${{ inputs.release }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish if every package is uploaded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          VER=$(sed -n 's/^pub const APP_VERSION: &str = "\(.*\)";/\1/p' src-tauri/src/lib.rs)
+          TAG="v$VER"
+          FILES=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for f in Mac.dmg Windows-Setup.exe Windows-portable.zip Linux-x86_64.tar.gz; do
+            echo "$FILES" | grep -qF -- "-$VER-$f" || { echo "missing from the release: $f"; exit 1; }
+          done
+          if [ "$PUBLISH" = "true" ]; then
+            gh release edit "$TAG" --draft=false --target "$GITHUB_SHA"
+          else
+            echo "Every package is uploaded, the release stays a draft."
+          fi

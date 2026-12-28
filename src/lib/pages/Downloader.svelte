@@ -6,9 +6,9 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { cancelFetch, FETCH_STALL_SECONDS, fetcher, fetchStatus, fetchVideo, type VideoInfo } from "../fetcher.svelte";
+  import { cancelFetch, cancelFind, FETCH_STALL_SECONDS, fetcher, fetchStatus, fetchVideo, finder, findInBrowser, type VideoInfo } from "../fetcher.svelte";
   import { app, updateSettings } from "../app.svelte";
-  import { confirm, message } from "../dialogs.svelte";
+  import { confirm, message, pickVideo } from "../dialogs.svelte";
   import { addJob, addJobs, downloads, unfinished } from "../downloads.svelte";
   import { formatHistoryDate, history, type Entry } from "../history.svelte";
   import { SB_CATEGORIES, sbCategories, sbCheckLabel, sbMode, sponsorSummary } from "../sponsor";
@@ -25,8 +25,8 @@
   import PlaylistDialog, { type PlEntry, type PlResult } from "../components/PlaylistDialog.svelte";
   import { flyThumbnail } from "../fly";
   import {
-    browserLabel, clipSuffix, estimateAudioSize, explainError, extractLinks, ffmpegHint,
-    formatDuration, formatSize, isYoutubeUrl, normUrl, parseTimecode, subLabel, mpvHint,
+    browserHelps, browserLabel, clipSuffix, estimateAudioSize, explainError, extractLinks, ffmpegHint,
+    formatDuration, formatSize, isYoutubeUrl, maybeWrongVideo, normUrl, parseTimecode, subLabel, mpvHint,
   } from "../format";
   import { t } from "../i18n";
   import Card from "../components/Card.svelte";
@@ -40,7 +40,7 @@
 
   let url = $state("");
   let info = $state<VideoInfo | null>(null);
-  let infoUrl = "";
+  let infoUrl = $state("");
   let resolution = $state(""); // "1080", "best" or "audio"
   let kbps = $state(192);
   // the status line is in the shared store (the end of downloads writes here too)
@@ -160,7 +160,23 @@
     return history.entries.find((e) => e.url && normUrl(e.url) === key && !history.missing.has(e.path)) ?? null;
   }
 
+  /** Opens the page in a separate window of the app; the details of the video started there come back. */
+  async function searchInBrowser(link: string) {
+    setStatus(t("Keresés böngészőablakban: indítsd el ott a videót."));
+    try {
+      const r = await findInBrowser(link);
+      const picked = r?.choices.length ? await pickVideo(r.choices) : r;
+      if (url.trim() !== link || listMode) return; // another link was entered meanwhile
+      if (picked) await fetchDone(link, picked);
+      else if (!fetcher.busy && !finder.id) setStatus(t("Nem választottál videót."));
+    } catch (e) {
+      setStatus(t("Nem sikerült lekérni a videó adatait."));
+      message("error", explainError(String(e), app.settings.cookie_browser)[0]);
+    }
+  }
+
   async function fetchInfo() {
+    cancelFind();
     const link = url.trim();
     if (!link) {
       message("warning", t("Előbb másold be a videó linkjét."));
@@ -191,10 +207,20 @@
     infoUrl = "";
     resolution = "";
     try {
-      fetchDone(link, await fetchVideo(link, onStall));
+      const r = await fetchVideo(link, onStall);
+      const picked = r.choices.length ? await pickVideo(r.choices) : r;
+      if (picked) fetchDone(link, picked);
+      else setStatus(t("Nem választottál videót."));
     } catch (e) {
       if (String(e) === "cancelled") return;
       setStatus(t("Nem sikerült lekérni a videó adatait."));
+      if (browserHelps(String(e))) {
+        const go = await confirm(t("Nem találtam videót az oldalon"),
+          t("Az oldal valószínűleg csak a lejátszás indításakor tölti be. Megnyitom egy külön ablakban: indítsd el ott a videót, és az app megkeresi."),
+          t("Keresés böngészőablakban"), t("Mégse"));
+        if (go) searchInBrowser(link);
+        return;
+      }
       const [text, retry] = explainError(String(e), app.settings.cookie_browser);
       offerRetry(t("A videó adatainak lekérése nem sikerült."), text, retry, fetchInfo);
     }
@@ -374,14 +400,14 @@
       return;
     }
     const thumbEl = document.querySelector<HTMLImageElement>(".preview .thumb img");
-    const media = info.media_url; // a video link found in a page: the page is the Referer
+    const media = info.media_url; // a video link found in the page: the page is the Referer
     const added = addJob({
       url: media || infoUrl, sourceUrl: infoUrl, folder, basename, audio: isAudio, kbps, height,
       title: info.title, uploader: info.uploader, thumbnail: info.thumbnail,
       uploadDate: info.upload_date,
       duration: start !== null && end !== null ? end - start : info.duration,
       hdr: hdrWanted, clip: start !== null && end !== null ? [start, end] : null,
-      sub: !isAudio && !isLive && subKey !== "none" ? subKey : null, referer: media ? infoUrl : null,
+      sub: !isAudio && !isLive && subKey !== "none" ? subKey : null, referer: media ? (info.referer ?? infoUrl) : null, userAgent: info.user_agent,
       sponsorblock: sbShow && sbWanted ? [sbMode(), [...sbCategories()]] : null,
       live: isLive, liveFromStart: isLive && liveFromStart && canFromStart,
     });
@@ -448,10 +474,10 @@
           return { start: s, end: e, text: t("SponsorBlock: {category} kihagyva", { category: name.toLowerCase() }), chapter: `[SponsorBlock] ${name}` };
         })
       : [];
-    const media = info.media_url; // a video link found in a page: the page is the Referer
+    const media = info.media_url; // a video link found in the page: the page is the Referer
     try {
       await invoke("play_stream", {
-        url: media || infoUrl, referer: media ? infoUrl : null, title: info.title || infoUrl,
+        url: media || infoUrl, referer: media ? (info.referer ?? infoUrl) : null, userAgent: info.user_agent, title: info.title || infoUrl,
         height, audio: isAudio, hdr: hdrWanted, clip: start !== null && end !== null ? [start, end] : null,
         sub: !isAudio && !isLive && subKey !== "none" ? subKey : null,
         segments, skip: sbMode() !== "mark",
@@ -534,6 +560,7 @@
   /** "+ Add another video": the video fetched before becomes the first item of the list. */
   function startList() {
     if (!info || isLive) return;
+    cancelFind(); // in list mode the result of the browser window would have nowhere to go
     const first: ListItem = { key: `it${++itemCounter}`, url: infoUrl, info, error: null };
     resetList();
     listSb = sbWanted;
@@ -624,9 +651,15 @@
     const key = (listFetching = item.key);
     const find = () => items.find((i) => i.key === key);
     try {
-      const r = await fetchVideo(item.url, () => onListStall(key));
+      let r = await fetchVideo(item.url, () => onListStall(key));
+      const picked = r.choices.length ? await pickVideo(r.choices) : r;
       const cur = find();
       if (!cur) return;
+      if (!picked) {
+        cur.error = t("Nem választottál videót.");
+        return;
+      }
+      r = picked;
       if (r.kind === "playlist") cur.error = t("Lejátszási lista vagy csatorna: ezt egyedül illeszd be, akkor választhatsz a videói közül.");
       else if (r.is_live) cur.error = t("Élő adás: ezt egyedül vedd fel, nem tehető a listába.");
       else if (!r.heights.length && !r.has_video) cur.error = t("Nem találtam elérhető felbontást ehhez a linkhez.");
@@ -680,7 +713,7 @@
       const h = itemHeight(v);
       const media = v.media_url; // a video link found in the page: the page is the Referer
       return {
-        url: media || link, sourceUrl: link, referer: media ? link : null, folder,
+        url: media || link, sourceUrl: link, referer: media ? (v.referer ?? link) : null, userAgent: v.user_agent, folder,
         basename: h ? `${v.basename}_${h}p` : v.basename, audio: isAudio, kbps, height: h,
         title: v.title, uploader: v.uploader, thumbnail: v.thumbnail, uploadDate: v.upload_date, duration: v.duration,
         sponsorblock: sb && v.is_youtube ? sb : null,
@@ -846,6 +879,10 @@
     {#if !isLive && phase === null}
       <button class="more" onclick={startList} title={t("Több videó letöltése, vagy összefűzésük egy videóba")}>
         <span class="plus" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M6 1.5v9M1.5 6h9" /></svg></span>{t("Még egy videó")}</button>
+      {#if maybeWrongVideo(infoUrl, info)}
+        <button class="wrong" disabled={!!finder.id} onclick={() => searchInBrowser(infoUrl)}
+          title={t("Az oldal külön ablakban nyílik meg: indítsd el ott a videót, és az app megkeresi")}>{t("Nem ez az? Keresés böngészőablakban")}</button>
+      {/if}
     {/if}
   </PreviewCard>
 {/if}
@@ -939,6 +976,9 @@
     display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 0; border: 0; background: none;
     color: var(--ACCENT_TEXT); font: 700 13px var(--font); cursor: pointer;
   }
+  .wrong { display: block; margin-top: 10px; padding: 0; border: 0; background: none; color: var(--GREY); font: 12px var(--font); cursor: pointer; text-align: left; }
+  .wrong:hover:not(:disabled) { color: var(--ACCENT_TEXT); text-decoration: underline; }
+  .wrong:disabled { opacity: 0.5; cursor: default; }
   .more:hover { filter: brightness(1.15); }
   .plus {
     width: 24px; height: 24px; border-radius: 50%; background: var(--ACCENT); color: var(--ACCENT_FG);

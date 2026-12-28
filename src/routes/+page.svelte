@@ -31,6 +31,8 @@
   if (typeof window !== "undefined") {
     const report = (text: string) => invoke("log_ui_error", { message: text }).catch(() => {});
     window.addEventListener("error", (e) => report(`${e.message} (${e.filename}:${e.lineno})\n${e.error?.stack ?? ""}`));
+    // what the CSP (tauri.conf.json) blocks; the log shows if something legitimate is blocked too
+    document.addEventListener("securitypolicyviolation", (e) => report(`CSP: ${e.effectiveDirective} ${e.blockedURI} (${e.sourceFile}:${e.lineNumber})`));
     window.addEventListener("unhandledrejection", (e) => report(`ígéret: ${e.reason?.stack ?? String(e.reason)}`));
   }
 
@@ -96,11 +98,6 @@
   // when the theme, the mode or the system setting changes, the colors switch at once
   $effect(() => {
     if (app.ready) applyTheme(themeFor(app.settings.style, app.settings.theme, app.platform, app.appearance));
-  });
-
-  // the theme app icon (window, taskbar, Dock on Mac), at startup and on theme change
-  $effect(() => {
-    if (app.ready) invoke("set_theme_icon", { style: app.settings.style });
   });
 
   // after a page change the new page starts at the top, or at the requested element (app.scrollTo)

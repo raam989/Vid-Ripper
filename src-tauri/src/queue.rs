@@ -136,6 +136,11 @@ pub fn job_from_dict(data: &Value) -> Option<Value> {
     out.insert("lazy".into(), json!(d.get("lazy") == Some(&Value::Bool(true))));
     out.insert("sub_pref".into(), sub_pref);
     out.insert("referer".into(), referer);
+    // new key of the Rust version (only if present): browser name for a video found in the browser
+    // window
+    if let Some(ua) = d.get("user_agent").and_then(Value::as_str).filter(|u| !u.is_empty() && !u.contains(char::is_control)) {
+        out.insert("user_agent".into(), json!(ua));
+    }
     // a new key of the Rust version (only if present): merge after downloading
     if let Some(g) = clean_merge_group(d.get("merge_group")) {
         out.insert("merge_group".into(), g);

@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::settings::{self, Settings};
 use crate::state::AppState;
 use crate::{APP_VERSION, IS_DEV};
-use crate::{history, icon, lock, media, merge, paths, player, queue, sponsor, system, tools, updater, window, ytdlp};
+use crate::{browser, history, lock, media, merge, paths, player, queue, sponsor, system, tools, updater, window, ytdlp};
 
 /// Slow work (touching the disk or network) on a background thread.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -219,6 +219,25 @@ pub async fn fetch_info(app: AppHandle, fetch_id: String, url: String, on_messag
         let cookie = state.setting_str("cookie_browser", "Nincs");
         let style = state.setting_str("name_style", "date_title");
         ytdlp::fetch(&state.running, &fetch_id, &url, &cookie, &style, &on_message)
+    })
+    .await?
+}
+
+/// "Search in a browser window": the page opens in a separate window, and this returns the details
+/// of the video started there (None: the user closed the window). `cancel` stops this too.
+#[tauri::command]
+pub async fn find_in_browser(app: AppHandle, find_id: String, url: String, texts: browser::Texts) -> Result<Option<ytdlp::VideoInfo>, String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _done = ytdlp::Finish(&state.running, &find_id);
+        let found = browser::find(&app, &state.running, &find_id, &url, &texts)?;
+        if let Some(main) = app.get_webview_window("main").filter(|_| !window::background_mode()) {
+            let _ = main.set_focus();
+        }
+        let Some(found) = found else { return Ok(None) };
+        let cookie = state.setting_str("cookie_browser", "Nincs");
+        let style = state.setting_str("name_style", "date_title");
+        ytdlp::from_browser(&state.running, &find_id, &url, found, &cookie, &style).map(Some)
     })
     .await?
 }
@@ -534,6 +553,31 @@ pub async fn history_relink(app: AppHandle, id: String, path: String) -> Result<
     .await?
 }
 
+/// "Create thumbnail": the entry's new picture is a random frame of the video. Errors: "missing"
+/// (no such file), "noframe" (no picture could be taken), "entry" (no such entry).
+#[tauri::command]
+pub async fn history_new_thumb(app: AppHandle, id: String) -> Result<Vec<Value>, String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let is_it = |e: &Value| e.get("id").and_then(Value::as_str) == Some(id.as_str());
+        let path = state.history.lock().unwrap().iter().find(|e| is_it(e)).and_then(|e| e.get("path")?.as_str().map(String::from)).ok_or("entry")?;
+        if !Path::new(&path).is_file() {
+            return Err("missing".to_string());
+        }
+        // the picture is taken without the lock; saved under the lock, so nothing cleans it up
+        // meanwhile
+        let frame = history::random_frame(Path::new(&path)).ok_or("noframe")?;
+        let mut h = state.history.lock().unwrap();
+        let entry = h.iter_mut().find(|e| is_it(e)).ok_or("entry")?;
+        let name = history::save_thumb_bytes(&frame, &history::thumb_dir()).ok_or("noframe")?;
+        entry["thumb"] = Value::from(name);
+        history::save(&h);
+        history::prune_thumbs(&h, &history::thumb_dir());
+        Ok(h.clone())
+    })
+    .await?
+}
+
 /// The result for the UI: the search data and the updated list.
 #[derive(Serialize)]
 pub struct HistoryScan {
@@ -724,6 +768,7 @@ pub async fn play_stream(
     app: AppHandle,
     url: String,
     referer: Option<String>,
+    user_agent: Option<String>,
     title: String,
     height: Option<i64>,
     audio: bool,
@@ -740,6 +785,9 @@ pub async fn play_stream(
         let mut raw = player::raw_options(&tools::ytdlp_base_args(&ytdlp, &cookie));
         if let Some(r) = &referer {
             raw.push(format!("add-headers=Referer:{r}"));
+        }
+        if let Some(ua) = &user_agent {
+            raw.push(format!("user-agent={ua}"));
         }
         // subtitles: yt-dlp fetches them, mpv selects them by language
         let slang = sub.as_ref().map(|s| s.strip_prefix("auto:").unwrap_or(s).to_string());
@@ -934,29 +982,4 @@ pub async fn lock_reset(app: AppHandle) -> Result<Settings, String> {
         s.clone()
     })
     .await
-}
-
-// ---------- icon ----------
-
-/// The theme icon for the window (Windows, Linux) and the Dock (Mac).
-#[tauri::command]
-pub async fn set_theme_icon(app: AppHandle, style: String) -> Result<(), String> {
-    let img = blocking(move || icon::theme_icon(&style)).await?;
-    if let Some(win) = app.get_webview_window("main") {
-        let small = image::imageops::resize(&img, 256, 256, image::imageops::FilterType::Lanczos3);
-        let (w, h) = small.dimensions();
-        let _ = win.set_icon(tauri::image::Image::new_owned(small.into_raw(), w, h));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let png = icon::png_bytes(&img, 512);
-        let _ = app.run_on_main_thread(move || icon::set_dock_icon(&png));
-    }
-    Ok(())
-}
-
-/// The theme icon as a data: URL (for the About window).
-#[tauri::command]
-pub async fn app_icon_png(style: String) -> Result<String, String> {
-    blocking(move || icon::png_data_url(&icon::theme_icon(&style), 192)).await
 }

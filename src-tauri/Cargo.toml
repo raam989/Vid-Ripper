@@ -2,7 +2,7 @@
 name = "vid-ripper"
 # Cargo accepts only semver versions, so the app's own version is the APP_VERSION constant
 # in src/lib.rs; this one is only the package version.
-version = "6.1.0"
+version = "6.2.0"
 description = "Vid-Ripper: video and music downloader"
 authors = ["2six"]
 license = "MIT"
@@ -41,15 +41,19 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # password: PBKDF2-HMAC-SHA256 (same format as the Python version), random salt
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 getrandom = "0.3"
+# pictures of the video picker dialog (data: URL for the UI)
+base64 = "0.23"
 # searching for missing files: file names in one normalized (NFC) form, because network
 # drives (NAS) often return accented letters decomposed (NFD)
 unicode-normalization = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# changing the Dock icon (NSApplication setApplicationIconImage:)
+# navigation of the browser window (topframe.rs)
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+
+# the same version that Tauri uses (topframe.rs)
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+webkit2gtk = "2.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

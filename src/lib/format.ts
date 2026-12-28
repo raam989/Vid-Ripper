@@ -86,6 +86,12 @@ export function explainError(msg: string, cookieBrowser = "Nincs"): [string, boo
   if (has("operation not permitted") && has("cookies")) {
     text = t("A Safari sütijeihez az appnak Teljes lemezhozzáférés kell (Rendszerbeállítások → Adatvédelem és biztonság). Egyszerűbb, ha az Beállítások fülön a 'Nincs' opciót választod.");
     retry = false;
+  } else if (has("vr-no-video")) {
+    // the mark of the Rust side (ytdlp.rs NO_VIDEO): there is no technical detail worth showing
+    return [t("Ezen az oldalon nem találtam letölthető videót. Az oldal valószínűleg csak a lejátszás indításakor tölti be: ha a linket egyedül illeszted be, böngészőablakban is megkereshető."), false];
+  } else if (has("invalid data found when processing input")) {
+    text = t("A szerver nem videót küldött. Lehet, hogy a videó linkje lejárt: kérd le újra a videó adatait, és próbáld újra.");
+    retry = false;
   } else if (has("no space left", "disk full")) {
     text = t("Elfogyott a hely a lemezen. Szabadíts fel helyet, vagy válassz másik mappát.");
     retry = false;
@@ -124,6 +130,21 @@ export function explainError(msg: string, cookieBrowser = "Nincs"): [string, boo
     text += t(" A Beállítások fülön a sütik a(z) {cookie_browser} böngészőből jönnek; próbáld meg a 'Nincs' opcióval.", { cookie_browser: browserLabel(cookieBrowser) });
   }
   return [t("{text}\n\nRészletek: {detail}", { text, detail }), retry];
+}
+
+/** Can "Search in a browser window" help: an unknown site, or no visible video on it. Not for
+ *  network errors (the page would fail in the browser too). */
+export function browserHelps(msg: string): boolean {
+  const low = msg.toLowerCase();
+  if (["getaddrinfo", "name resolution", "network is unreachable", "no route to host", "connection refused", "urlopen error"].some((w) => low.includes(w))) return false;
+  return low.includes("vr-no-video") || low.includes("unsupported url") || low.includes("[generic]");
+}
+
+/** Should "Not this one?" be offered for the found video: an unknown site, where it may differ from
+ *  the one the user saw. Makes no sense for direct video links. */
+export function maybeWrongVideo(link: string, v: { extractor: string; media_url: string | null; is_live: boolean }): boolean {
+  if (v.is_live || isYoutubeUrl(link) || /\.(mp4|m3u8|mpd|webm|mkv|mov|m4v|mp3|m4a)\/?$/i.test(link.split(/[?#]/)[0])) return false;
+  return !!v.media_url || v.extractor.toLowerCase() === "generic";
 }
 
 /** The name of the cookie browser in the UI (by its settings.json key, see browsers.rs). */

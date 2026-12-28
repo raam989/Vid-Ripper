@@ -1,14 +1,11 @@
 <script lang="ts">
-  // About: icon, name, versions, short description and the list of features.
-  import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  // About: banner, name, versions, short description and the list of features.
   import { app } from "../app.svelte";
   import { updates } from "../updates.svelte";
   import { t } from "../i18n";
+  import banner from "../assets/about-banner.webp";
   import Dialog from "./Dialog.svelte";
   let { onclose }: { onclose: () => void } = $props();
-  let icon = $state("");
-  onMount(async () => (icon = await invoke<string>("app_icon_png", { style: app.settings.style })));
 
   const name = app.isDev ? "Vid-Ripper Dev" : "Vid-Ripper";
   const INTRO = "Videó- és zeneletöltő Macre, Windowsra és Linuxra. Bemásolod a linket, a többit az app intézi.";
@@ -37,7 +34,7 @@
 <Dialog {onclose} width={560}>
   <button class="close-x corner" onclick={onclose} aria-label="close">✕</button>
   <div class="head">
-    {#if icon}<img src={icon} alt="" width="96" height="96" />{/if}
+    <img src={banner} alt="" width="1488" height="582" />
     <h2>{name}</h2>
     <p class="credit">app by 2six</p>
     <div class="info">
@@ -56,7 +53,7 @@
 <style>
   .head { display: flex; flex-direction: column; align-items: center; }
   .corner { align-self: flex-end; margin: -8px -10px -14px 0; }
-  img { margin-bottom: 10px; }
+  img { width: 100%; height: auto; margin: 22px 0 12px; }
   h2 { font-size: 18px; margin: 0; }
   .credit { color: var(--GREY); font-size: 13px; margin: 4px 0 12px; }
   .info { display: grid; grid-template-columns: auto auto; gap: 2px 22px; font-size: 13px; }

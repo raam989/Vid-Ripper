@@ -1,17 +1,18 @@
-// The GitHub release notes (English, then Hungarian): what's new in this version and the
-// installation guide for all three systems. The build workflow runs it when it creates the release.
-// What's new comes from the app's own list (src/lib/changelog.ts, in Hungarian), the English
-// text from the translation (src/lib/i18n/en.json); without an entry for the version that part
-// is left out.
-// Usage: node scripts/release-notes.mjs <version> <app name> <mac installer> > notes.md
+// The text of the GitHub release (English, then Hungarian): what's new in the given version and the
+// installation guide for all three systems. The build workflow calls it when it creates the
+// release.
+// What's new comes from the app's own list (src/lib/changelog.ts, in Hungarian), the English text
+// from the translation (src/lib/i18n/en.json); without an entry for the version this part is left
+// out.
+// Usage: node scripts/release-notes.mjs <version> <app name> > notes.md
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const [ver, name, inst] = process.argv.slice(2);
-if (!ver || !name || !inst) {
-  console.error("usage: node scripts/release-notes.mjs <version> <app name> <mac installer>");
+const [ver, name] = process.argv.slice(2);
+if (!ver || !name) {
+  console.error("usage: node scripts/release-notes.mjs <version> <app name>");
   process.exit(1);
 }
 const prefix = name.replaceAll(" ", "-");
@@ -36,8 +37,8 @@ const english = [
   "## Installation",
   "",
   "**Mac** (Apple Silicon, macOS 15 or newer)",
-  `1. Download \`${prefix}-${ver}-Mac.dmg\` (or \`-Mac.zip\`) and \`${inst}\` into your Downloads folder.`,
-  `2. Open Terminal and run \`bash ~/Downloads/${inst}\`. It copies the app to Applications and removes the quarantine flag, so macOS lets the unsigned app start. If you already dragged the app to Applications from the dmg, run it anyway.`,
+  `1. Download \`${prefix}-${ver}-Mac.dmg\`, open it, and drag the app to Applications.`,
+  `2. Open Terminal and run \`xattr -cr "/Applications/${name}.app"\`. The app is not signed, and this lets macOS start it. Repeat it after every update; the text file inside the dmg describes this too.`,
   "",
   "FFmpeg and mpv are included, nothing else needs to be installed.",
   "",
@@ -57,8 +58,8 @@ const hungarian = [
   "## Telepítés",
   "",
   "**Mac** (Apple Silicon, macOS 15 vagy újabb)",
-  `1. Töltsd le a \`${prefix}-${ver}-Mac.dmg\` (vagy \`-Mac.zip\`) és az \`${inst}\` fájlt a Letöltések mappába.`,
-  `2. A Terminálban futtasd: \`bash ~/Downloads/${inst}\`. Ez bemásolja az appot az Alkalmazások közé, és leveszi róla a karantén jelölést, így a macOS elindítja az aláírás nélküli appot. Ha az appot már áthúztad a dmg-ből, akkor is futtasd le.`,
+  `1. Töltsd le a \`${prefix}-${ver}-Mac.dmg\` fájlt, nyisd meg, és húzd az appot az Alkalmazások mappára.`,
+  `2. A Terminálban futtasd: \`xattr -cr "/Applications/${name}.app"\`. Az app nincs aláírva, ettől engedi elindítani a macOS. Minden frissítés után ismételd meg; ezt a dmg-ben lévő szövegfájl is leírja.`,
   "",
   "Az FFmpeg és az mpv benne van, mást nem kell telepíteni.",
   "",

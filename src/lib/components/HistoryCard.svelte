@@ -9,7 +9,7 @@
   import { app } from "../app.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { formatSize } from "../format";
-  import { defaultLabel, entryFacts, formatHistoryDate, isLocal, playDefault, playEntry, relinkEntry, siteLabel, thumbSrc, type Entry } from "../history.svelte";
+  import { defaultLabel, entryFacts, entryKind, formatHistoryDate, isLocal, newThumb, playDefault, playEntry, relinkEntry, siteLabel, thumbSrc, type Entry } from "../history.svelte";
   import { t } from "../i18n";
   import { confirm, message } from "../dialogs.svelte";
 
@@ -34,6 +34,17 @@
   const folder = $derived(entry.folder || String(entry.path || "").replace(/[\\/][^\\/]*$/, ""));
   let broken = $state(false);
   const src = $derived(thumbSrc(entry));
+  // try again with a new picture (the old one may have been missing from the disk)
+  $effect(() => {
+    void src;
+    broken = false;
+  });
+
+  let making = $state(false);
+  async function makeThumb() {
+    making = true;
+    await newThumb(entry).finally(() => (making = false));
+  }
 
   // card animation (experiments.ts): collapsed with a small image, the details slide open and
   // closed; no animation if it is turned off in Settings (card_anim) or the system has "reduce
@@ -139,6 +150,10 @@
       <div class="acts">
         <button class="btn primary sm" onclick={() => playEntry(entry)}>{t("▶  Lejátszás")}</button>
         <button class="btn secondary sm" onclick={() => playDefault(entry)}>{defaultLabel(playerName)}</button>
+        {#if !missing && entryKind(entry) === "video"}
+          <button class="btn secondary sm" disabled={making} onclick={makeThumb}
+            title={t("Egy véletlen képkocka a videóból. Ha nem tetszik, kattints újra.")}>{making ? t("Készül…") : t("Bélyegkép készítése")}</button>
+        {/if}
         <button class="btn secondary sm danger-text" onclick={ondelete}>{t("Törlés")}</button>
       </div>
     </div>
@@ -199,5 +214,5 @@
   }
   .link:hover { text-decoration: underline; }
   .missing-msg { color: var(--DANGER); font-size: 12px; margin-top: 6px; }
-  .acts { display: flex; gap: 6px; margin-top: 12px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 </style>

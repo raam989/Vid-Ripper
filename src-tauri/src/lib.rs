@@ -6,14 +6,14 @@
 //! - `settings`, `history`, `queue`, `lock`: saved data (same format as the Python version)
 //! - `ytdlp`, `media`, `sponsor`: fetching, downloading, post-processing
 //! - `merge`: merging videos into one file
-//! - `player`, `tools`, `system`, `paths`, `updater`, `icon`: playback, external tools, platform
-//!   code, data folder, yt-dlp and app updates, icon
+//! - `player`, `tools`, `system`, `paths`, `updater`: playback, external tools, platform
+//!   code, data folder, yt-dlp and app updates
 //! - `selftest`: the `--selftest` flag (checks a build)
 
+mod browser;
 mod browsers;
 mod commands;
 mod history;
-mod icon;
 mod lock;
 mod media;
 mod merge;
@@ -22,10 +22,12 @@ mod player;
 mod queue;
 mod selftest;
 mod settings;
+mod sniff;
 mod sponsor;
 mod state;
 mod system;
 mod tools;
+mod topframe;
 mod updater;
 mod window;
 mod ytdlp;
@@ -38,7 +40,7 @@ use tauri::{Manager, RunEvent, WindowEvent};
 use state::AppState;
 
 /// The app's version. "-dev" marks the developer build.
-pub const APP_VERSION: &str = "6.1";
+pub const APP_VERSION: &str = "6.2";
 /// The developer build is a separate app: another name, its own data folder.
 pub const IS_DEV: bool = const_contains(APP_VERSION, "-dev");
 pub const APP_NAME: &str = if IS_DEV { "Vid-Ripper Dev" } else { "Vid-Ripper" };
@@ -103,6 +105,7 @@ pub fn run() {
             commands::cookie_browsers,
             // fetching and downloading
             commands::fetch_info,
+            commands::find_in_browser,
             commands::build_basename,
             commands::start_download,
             commands::cancel,
@@ -118,6 +121,7 @@ pub fn run() {
             commands::history_set_limit,
             commands::history_check,
             commands::history_relink,
+            commands::history_new_thumb,
             commands::history_scan,
             commands::history_scan_cancel,
             commands::history_add_local,
@@ -141,9 +145,6 @@ pub fn run() {
             commands::lock_check,
             commands::lock_clear,
             commands::lock_reset,
-            // icon
-            commands::set_theme_icon,
-            commands::app_icon_png,
         ])
         .setup(|app| {
             // when started in the background on Mac the app does not become active (does not come
@@ -191,6 +192,9 @@ pub fn run() {
                     window::save_now(win.app_handle());
                 }
             }
+            // the search window closes with the main window (else the app would keep running in the
+            // background)
+            WindowEvent::Destroyed if win.label() == "main" => browser::close(win.app_handle()),
             _ => {}
         })
         .build(tauri::generate_context!())

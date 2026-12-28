@@ -89,6 +89,15 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         None => builder.center(),
     };
     let win = builder.build()?;
+    // on Windows and Linux the window gets the large icon (the default 32 px one would look blurry in
+    // the taskbar); on Mac the icon of the app bundle is used
+    if !cfg!(target_os = "macos")
+        && let Ok(img) = image::load_from_memory(include_bytes!("../icons/128x128@2x.png"))
+    {
+        let img = img.to_rgba8();
+        let (w, h) = img.dimensions();
+        let _ = win.set_icon(tauri::image::Image::new_owned(img.into_raw(), w, h));
+    }
     // if the builder moved it because of the screen bounds, the saved position wins
     if let Some((x, y)) = pos {
         let _ = win.set_position(LogicalPosition::new(x, y));

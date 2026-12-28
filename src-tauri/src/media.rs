@@ -339,84 +339,6 @@ pub fn find_videos_tab(info: &Value) -> Option<String> {
     })
 }
 
-// ---------- media sniffing (unknown sites) ----------
-
-static MEDIA_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)https?://[^"'\s<>\\]+?\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?"#).unwrap()
-});
-static IFRAME_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)<iframe[^>]+?src=["']([^"']+)["']"#).unwrap());
-const JUNK_WORDS: [&str; 7] = ["preview", "trailer", "thumb", "sample", "teaser", "poster", "sprite"];
-
-/// Video file links (m3u8, mp4) from a page's source, including escaped (\/) forms. Preview clips
-/// go to the end, m3u8 to the front.
-pub fn find_media_urls(text: &str) -> Vec<String> {
-    let text = text.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&").replace("\\u002F", "/");
-    let mut urls: Vec<String> = Vec::new();
-    for m in MEDIA_RE.find_iter(&text) {
-        let u = m.as_str().to_string();
-        if !urls.contains(&u) {
-            urls.push(u);
-        }
-    }
-    // stable sort: (is preview, is not m3u8)
-    urls.sort_by_key(|u| {
-        let low = u.to_lowercase();
-        (JUNK_WORDS.iter().any(|w| low.contains(w)), !low.contains(".m3u8"))
-    });
-    urls
-}
-
-/// Scan the page and its iframes for video links. `fetch(url, referer)` returns the page text (or
-/// None).
-pub fn sniff_media_urls(fetch: impl Fn(&str, Option<&str>) -> Option<String>, page_url: &str, max_pages: usize) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    let mut queue: std::collections::VecDeque<(String, Option<String>, u32)> = [(page_url.to_string(), None, 0)].into();
-    let mut done = BTreeSet::new();
-    while let Some((url, referer, depth)) = queue.pop_front() {
-        if done.len() >= max_pages {
-            break;
-        }
-        if !done.insert(url.clone()) {
-            continue;
-        }
-        let Some(text) = fetch(&url, referer.as_deref()) else { continue };
-        for u in find_media_urls(&text) {
-            if !found.contains(&u) {
-                found.push(u);
-            }
-        }
-        if depth < 2 {
-            for c in IFRAME_RE.captures_iter(&text).take(4) {
-                let src = c[1].replace("&amp;", "&");
-                if let Some(next) = join_url(&url, &src)
-                    && (next.starts_with("http://") || next.starts_with("https://")) {
-                        queue.push_back((next, Some(url.clone()), depth + 1));
-                    }
-            }
-        }
-    }
-    found
-}
-
-/// Resolve a relative link against the page URL (a simple urljoin).
-fn join_url(base: &str, href: &str) -> Option<String> {
-    if href.starts_with("http://") || href.starts_with("https://") {
-        return Some(href.to_string());
-    }
-    let scheme_end = base.find("://")? + 3;
-    let scheme = &base[..scheme_end - 3];
-    if let Some(rest) = href.strip_prefix("//") {
-        return Some(format!("{scheme}://{rest}"));
-    }
-    let host_end = base[scheme_end..].find('/').map_or(base.len(), |i| scheme_end + i);
-    if href.starts_with('/') {
-        return Some(format!("{}{href}", &base[..host_end]));
-    }
-    let path = &base[..base.rfind('/').filter(|i| *i >= host_end).unwrap_or(base.len())];
-    Some(format!("{path}/{href}"))
-}
-
 /// Size of a format: (bytes, exact), or None if unknown.
 fn format_bytes(f: &Value, duration: Option<f64>) -> Option<(f64, bool)> {
     if let Some(v) = num(f, "filesize") {
@@ -642,20 +564,6 @@ mod tests {
         assert_eq!(collect_playlist_entries(&info, 1).len(), 1);
         let tabs = json!({"entries": [{"url": "https://www.youtube.com/@x/videos/"}]});
         assert_eq!(find_videos_tab(&tabs).as_deref(), Some("https://www.youtube.com/@x/videos/"));
-    }
-
-    #[test]
-    fn media_linkek() {
-        let html = r#"<video src="https:\/\/cdn.x\/preview.mp4"></video> "https://cdn.x/v.mp4?t=1" 'https://cdn.x/main.m3u8'"#;
-        assert_eq!(find_media_urls(html), ["https://cdn.x/main.m3u8", "https://cdn.x/v.mp4?t=1", "https://cdn.x/preview.mp4"]);
-        let pages = |u: &str, _r: Option<&str>| match u {
-            "https://a.hu/oldal" => Some(r#"<iframe src="/beagyazott"></iframe>"#.to_string()),
-            "https://a.hu/beagyazott" => Some("https://cdn.a.hu/x.m3u8".to_string()),
-            _ => None,
-        };
-        assert_eq!(sniff_media_urls(pages, "https://a.hu/oldal", 6), ["https://cdn.a.hu/x.m3u8"]);
-        assert_eq!(join_url("https://a.hu/x/y.html", "z.html").as_deref(), Some("https://a.hu/x/z.html"));
-        assert_eq!(join_url("https://a.hu/x", "//b.hu/q").as_deref(), Some("https://b.hu/q"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { app } from "./app.svelte";
 import { lang, t } from "./i18n";
 import { formatSize, liveLen, mpvHint, pad } from "./format";
-import { message, notice } from "./dialogs.svelte";
+import { confirm, message, notice } from "./dialogs.svelte";
 import { lock } from "./lock.svelte";
 import { showToast } from "./toasts.svelte";
 
@@ -307,6 +307,22 @@ export async function relinkEntry(e: Entry) {
     } else {
       message("warning", t("A fájl már nem található ezen az útvonalon:\n\n{x}", { x: picked }));
     }
+  }
+}
+
+/** Entries with a thumbnail made just now: another click on these no longer asks. */
+const madeThumbs = new Set<string>();
+
+/** "Create thumbnail": a random frame of the video; every click gives another one. */
+export async function newThumb(e: Entry) {
+  if (e.thumb && !madeThumbs.has(e.id) &&
+    !(await confirm(t("Bélyegkép készítése"), t("Lecseréled a mostani bélyegképet a videó egy véletlen kockájára? A régi kép nem állítható vissza."), t("Lecserélés"), t("Mégse")))) return;
+  try {
+    setEntries(await invoke<Entry[]>("history_new_thumb", { id: e.id }));
+    madeThumbs.add(e.id);
+  } catch (err) {
+    if (String(err) === "missing") message("warning", t("A fájl már nem található ezen az útvonalon:\n\n{x}", { x: e.path }));
+    else if (String(err) !== "entry") message("warning", t("Nem sikerült képet kivenni ebből a fájlból:\n\n{x}", { x: e.path }));
   }
 }
 

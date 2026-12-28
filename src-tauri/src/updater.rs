@@ -118,7 +118,7 @@ pub fn app_version_key(v: &str) -> Option<(Vec<u64>, u8, u8, u64)> {
 /// The latest public release version if newer than this one (drafts and pre-releases are skipped);
 /// otherwise, or on error, None.
 pub fn app_update_available() -> Option<String> {
-    let mut resp = ureq::get("https://api.github.com/repos/raam989/Vid-Ripper-rust-/releases/latest")
+    let mut resp = ureq::get("https://api.github.com/repos/raam989/Vid-Ripper/releases/latest")
         .header("User-Agent", &agent())
         .header("Accept", "application/vnd.github+json")
         .call()
