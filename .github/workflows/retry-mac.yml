@@ -4,7 +4,7 @@
 # waiting without a single step ("The job was not acquired by Runner of type hosted"), while the
 # Windows and Linux packages are built. After Build finishes, this workflow checks whether that
 # happened, and if so (and there was no other failure), re-runs the missed job a few minutes later.
-# At most twice (not after the 3rd attempt of Build), so it cannot loop forever.
+# Up to the 10th attempt of Build (about 3 hours), so it cannot loop forever.
 # The re-run Mac job uses the same inputs and uploads to the same release.
 name: Mac retry
 
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 10
     runs-on: ubuntu-latest
     steps:
       - name: Re-run the missed Mac job
