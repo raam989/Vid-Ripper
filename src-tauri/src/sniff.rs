@@ -47,6 +47,7 @@ static META_NAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\s(?:property|name|itemprop)=["']([^"']+)["']"#).unwrap());
 static META_CONTENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\scontent=(?:"([^"]*)"|'([^']*)')"#).unwrap());
 static TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
+static NUMBERED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)^(.*\S) \(\d+\)$").unwrap());
 static CHAR_CODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));").unwrap());
 static ISO_DURATION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$").unwrap()
@@ -303,7 +304,26 @@ pub fn scan_page(fetch: impl Fn(&str, Option<&str>) -> Option<String>, page_url:
 
 /// Was it found by the handler of "unknown sites" (not by that of a known video site).
 pub fn is_generic(info: &Value) -> bool {
-    s(info, "extractor_key").eq_ignore_ascii_case("generic") || s(info, "extractor").eq_ignore_ascii_case("generic")
+    let is = |name: &str| ["extractor_key", "extractor"].iter().any(|k| s(info, k).eq_ignore_ascii_case(name));
+    is("generic") || is_html5(info)
+}
+
+/// A plain `<video>` element of the page (yt-dlp reports it under its own name).
+fn is_html5(info: &Value) -> bool {
+    s(info, "extractor_key").eq_ignore_ascii_case("HTML5MediaEmbed") || s(info, "extractor").eq_ignore_ascii_case("html5")
+}
+
+/// yt-dlp titles `<video>` elements with the page title and a number: "Film (1)". The number is
+/// not part of the title and must not get into the file name.
+pub fn drop_title_numbers(info: &mut Value) {
+    if is_html5(info)
+        && let Some(title) = NUMBERED_RE.captures(s(info, "title")).map(|c| c[1].to_string())
+    {
+        info["title"] = Value::String(title);
+    }
+    if let Some(entries) = info.get_mut("entries").and_then(Value::as_array_mut) {
+        entries.iter_mut().for_each(drop_title_numbers);
+    }
 }
 
 /// Is the entered link itself the video file (then there is nothing to search).
@@ -658,6 +678,13 @@ mod tests {
         assert_eq!(v.len(), 1);
         assert_eq!(media_url_of(&v[0]), "https://c/720.mp4");
         assert_eq!(video_heights(&v[0]).0, [720]);
+        let mut html5 = json!({"extractor_key": "HTML5MediaEmbed", "extractor": "html5", "title": "Film (2024) (1)", "entries": [{"extractor": "html5", "title": "B (2)"}]});
+        assert!(is_generic(&html5) && !is_generic(&json!({"extractor_key": "Vimeo"})));
+        drop_title_numbers(&mut html5);
+        assert_eq!((s(&html5, "title"), s(&html5["entries"][0], "title")), ("Film (2024)", "B"));
+        let mut other = json!({"extractor_key": "Vimeo", "title": "Rész (1)"});
+        drop_title_numbers(&mut other);
+        assert_eq!(s(&other, "title"), "Rész (1)");
         assert!(page_videos(&json!({"extractor_key": "YoutubeTab", "entries": list["entries"]})).is_empty());
         assert!(is_direct(&json!({}), "https://c/f.MP4?x=1") && !is_direct(&json!({}), "https://c/f.html"));
     }

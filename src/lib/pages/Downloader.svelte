@@ -407,7 +407,7 @@
       uploadDate: info.upload_date,
       duration: start !== null && end !== null ? end - start : info.duration,
       hdr: hdrWanted, clip: start !== null && end !== null ? [start, end] : null,
-      sub: !isAudio && !isLive && subKey !== "none" ? subKey : null, referer: media ? (info.referer ?? infoUrl) : null, userAgent: info.user_agent,
+      sub: !isAudio && !isLive && subKey !== "none" ? subKey : null, referer: media ? (info.referer ?? infoUrl) : null, userAgent: info.user_agent, fileTitle: info.file_title,
       sponsorblock: sbShow && sbWanted ? [sbMode(), [...sbCategories()]] : null,
       live: isLive, liveFromStart: isLive && liveFromStart && canFromStart,
     });
@@ -713,7 +713,7 @@
       const h = itemHeight(v);
       const media = v.media_url; // a video link found in the page: the page is the Referer
       return {
-        url: media || link, sourceUrl: link, referer: media ? (v.referer ?? link) : null, userAgent: v.user_agent, folder,
+        url: media || link, sourceUrl: link, referer: media ? (v.referer ?? link) : null, userAgent: v.user_agent, fileTitle: v.file_title, folder,
         basename: h ? `${v.basename}_${h}p` : v.basename, audio: isAudio, kbps, height: h,
         title: v.title, uploader: v.uploader, thumbnail: v.thumbnail, uploadDate: v.upload_date, duration: v.duration,
         sponsorblock: sb && v.is_youtube ? sb : null,

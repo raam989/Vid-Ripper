@@ -1,5 +1,10 @@
 {
   "bundle": {
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    },
     "externalBin": [
       "binaries/deno",
       "binaries/ffmpeg",

@@ -31,6 +31,7 @@
         if (text) downloads.paste = text;
       }],
       [t("Újdonságok ebben a verzióban"), t("Művelet"), () => (app.dialog = "changelog")],
+      [t("Névjegy"), t("Művelet"), () => (app.dialog = "about")],
     ];
     // not when locked or when the Library is turned off
     if (!lock.locked && app.settings.history_limit !== 0) {

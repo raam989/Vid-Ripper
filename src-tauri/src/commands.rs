@@ -708,10 +708,17 @@ pub fn history_scan_cancel() {
     history::SCAN_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Download the thumbnail and save it to thumbs/; returns the file name.
+/// Downloads the thumbnail and saves it in thumbs/; returns the file name. If there is no picture,
+/// or it can't be reached, a frame of the downloaded file (`path`) is used.
 #[tauri::command]
-pub async fn save_thumb(url: String) -> Result<Option<String>, String> {
-    blocking(move || history::save_thumb_from_url(&url)).await
+pub async fn save_thumb(url: String, path: String) -> Result<Option<String>, String> {
+    blocking(move || {
+        history::save_thumb_from_url(&url).or_else(|| {
+            let path = Path::new(&path);
+            history::frame_thumb(path, &sponsor::probe(path)?)
+        })
+    })
+    .await
 }
 
 // ---------- playback ----------

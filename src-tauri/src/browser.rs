@@ -6,6 +6,7 @@
 //! the data is queried from here with `eval_with_callback`, and nothing in it is accepted without
 //! checking.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,8 @@ use crate::window::background_mode;
 use crate::ytdlp::Running;
 
 pub const LABEL: &str = "finder";
+/// the page's process stopped (the interface has a readable text for it: explainError)
+const CRASHED: &str = "vr-browser-crashed";
 const POLL: Duration = Duration::from_millis(500);
 /// how long the bar shows that the app blocked a redirect
 const NOTICE: Duration = Duration::from_secs(15);
@@ -305,6 +308,9 @@ pub fn find(app: &AppHandle, running: &Running, id: &str, link: &str, texts: &Te
     }
     let win = builder.build().map_err(|e| e.to_string())?;
     topframe::watch(&win, move |u| on_load.lock().unwrap().blocks(u));
+    let crashed = Arc::new(AtomicBool::new(false));
+    let on_crash = crashed.clone();
+    topframe::on_crash(&win, move || on_crash.store(true, Ordering::Relaxed));
 
     let (tx, rx) = mpsc::channel::<String>();
     let mut items: Vec<Item> = Vec::new();
@@ -320,6 +326,10 @@ pub fn find(app: &AppHandle, running: &Running, id: &str, link: &str, texts: &Te
         if running.is_cancelled(id) {
             let _ = win.destroy();
             return Ok(None);
+        }
+        if crashed.load(Ordering::Relaxed) {
+            let _ = win.destroy();
+            return Err(CRASHED.into());
         }
         // the window was closed (or the app is quitting)
         if app.get_webview_window(LABEL).is_none() {

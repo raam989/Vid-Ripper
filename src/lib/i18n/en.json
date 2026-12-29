@@ -748,5 +748,7 @@
  "Okosabb szimatolás: az app jobban működik az ismeretlen oldalakon, kiszűri a reklámokat és az oldal fő videóját választja. Ha több videó is szóba jön, te választhatsz közülük.": "Smarter video detection: the app works better on unknown sites, filters out ads and picks the main video of the page. If there are several possible videos, you can choose between them.",
  "Új funkció: Keresés böngészőablakban. Ha az app nem találja a videót, az oldal megnyitható egy külön ablakban: indítsd el ott a videót, jelöld ki a lejátszó ablakot, ebből tudni fogja az app, hogy itt kell keresnie a videót.": "New feature: search in a browser window. If the app can't find the video, the page can be opened in a separate window: start the video there and select the player, so the app knows where to look for the video.",
  "A Könyvtárban a videókhoz új bélyegkép készíthető a videó egy véletlen kockájából.": "In the Library, you can create a new thumbnail for a video from a random frame of it.",
-  "Új ikon és új kép a Névjegyben: megérkezett a Vid-Ripper mosómedvéje.": "New icon and a new picture in the About window: meet the Vid-Ripper raccoon."
+  "Új ikon és új kép a Névjegyben: megérkezett a Vid-Ripper mosómedvéje.": "New icon and a new picture in the About window: meet the Vid-Ripper raccoon.",
+  "1 videó letöltve": "1 video downloaded",
+  "Az oldal ablaka váratlanul leállt, ezért bezártam. Próbáld újra; ha megint leáll, ezen az oldalon a böngészőablakos keresés nem működik.": "The page's window stopped unexpectedly, so I closed it. Try again; if it stops again, searching in a browser window doesn't work on this site."
 }

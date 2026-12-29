@@ -62,9 +62,46 @@ fn default_data_dir() -> PathBuf {
     base.join(if IS_DEV { "vid-ripper-rust-dev" } else { "vid-ripper" })
 }
 
-/// The system Downloads folder (the Python version also defaults to ~/Downloads).
+/// The system's Downloads folder. On Linux its name depends on the system language,
+/// on Windows the user can move it; on Mac the folder is always called Downloads.
 pub fn default_download_folder() -> PathBuf {
-    home().join("Downloads")
+    system_download_folder().filter(|p| p.is_dir()).unwrap_or_else(|| home().join("Downloads"))
+}
+
+#[cfg(target_os = "macos")]
+fn system_download_folder() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(windows)]
+fn system_download_folder() -> Option<PathBuf> {
+    // the id of the "Downloads" folder; winreg returns the raw value (%USERPROFILE%\...)
+    let key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")
+        .ok()?;
+    let raw: String = key.get_value("{374DE290-123F-4565-9164-39C4925E467B}").ok()?;
+    let path = match raw.get(..13) {
+        Some(p) if p.eq_ignore_ascii_case("%USERPROFILE%") => format!("{}{}", home().display(), &raw[13..]),
+        _ => raw,
+    };
+    Some(PathBuf::from(path)).filter(|p| p.is_absolute())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn system_download_folder() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config"));
+    xdg_download_dir(&fs::read_to_string(config.join("user-dirs.dirs")).ok()?, &home())
+}
+
+/// XDG_DOWNLOAD_DIR from the text of user-dirs.dirs: "$HOME/Downloads" or a full path.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn xdg_download_dir(text: &str, home: &std::path::Path) -> Option<PathBuf> {
+    let value = text.lines().rev().find_map(|l| l.trim().strip_prefix("XDG_DOWNLOAD_DIR="))?.trim().trim_matches('"');
+    match value.strip_prefix("$HOME") {
+        // a plain "$HOME" means there is no separate folder
+        Some(rest) => rest.strip_prefix('/').filter(|r| !r.trim_matches('/').is_empty()).map(|r| home.join(r)),
+        None => value.starts_with('/').then(|| PathBuf::from(value)),
+    }
 }
 
 /// Log an unexpected error to the data folder. Never fails and never stops anything.
@@ -105,6 +142,16 @@ mod tests {
             Some(PathBuf::from("/uj/hely"))
         );
         assert_eq!(env(&[("VIDRIPPER_DATA_DIR", "")]), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn letoltesek_mappa() {
+        let get = |t: &str| xdg_download_dir(t, std::path::Path::new("/home/a"));
+        assert_eq!(get("# x\nXDG_DESKTOP_DIR=\"$HOME/Asztal\"\nXDG_DOWNLOAD_DIR=\"$HOME/Letöltések\"\n"), Some(PathBuf::from("/home/a/Letöltések")));
+        assert_eq!(get("XDG_DOWNLOAD_DIR=\"/mnt/nagy/le\""), Some(PathBuf::from("/mnt/nagy/le")));
+        assert_eq!(get("XDG_DOWNLOAD_DIR=\"$HOME/\""), None);
+        assert_eq!(get("#XDG_DOWNLOAD_DIR=\"$HOME/x\""), None);
     }
 
     #[test]

@@ -80,6 +80,15 @@ pub fn run(resource_dir: Option<&Path>) -> i32 {
         let mark = if bad && required { "  <- HIÁNYZIK A CSOMAGBÓL" } else { "" };
         say!("{name}: {line}{mark}");
     }
+    // On Linux the browser window plays video with the bundled GStreamer: without these plugins
+    // the page's process stops when a video starts (the AppImage sets APPDIR)
+    if let Some(dir) = std::env::var_os("APPDIR").filter(|_| cfg!(target_os = "linux")) {
+        let plugins = Path::new(&dir).join("usr/lib/gstreamer-1.0");
+        let needed = ["app", "autodetect", "playback", "isomp4", "libav", "audioconvert", "audioresample", "pulseaudio"];
+        let missing: Vec<&str> = needed.into_iter().filter(|n| !plugins.join(format!("libgst{n}.so")).is_file()).collect();
+        failed |= !missing.is_empty();
+        say!("GStreamer: {}", if missing.is_empty() { "OK".to_string() } else { format!("hiányzik: {}  <- HIÁNYZIK A CSOMAGBÓL", missing.join(", ")) });
+    }
     if let Some(ytdlp) = tools::find_ytdlp() {
         say!("yt-dlp böngészőként megjelenés (curl_cffi): {}", tools::has_impersonate(&ytdlp));
     }

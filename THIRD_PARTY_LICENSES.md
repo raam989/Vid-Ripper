@@ -41,6 +41,7 @@ The Windows app uses Microsoft Edge WebView2, which is part of Windows and is no
 |---|---|---|
 | FFmpeg (ffmpeg, ffprobe), static build by BtbN | GPL-3.0 (`GPL-3.0.txt`, and `ffmpeg-LICENSE.txt` from the build) | https://github.com/BtbN/FFmpeg-Builds |
 | mpv and its libraries, from Ubuntu 22.04 | GPL-2.0 or later (`GPL-2.0.txt`) | `apt source mpv` on Ubuntu 22.04, or https://packages.ubuntu.com/jammy/mpv |
+| GStreamer and its plugins (base, good, bad, libav), with the FFmpeg libraries and codecs they use; they play the video in the browser window | LGPL-2.1 or later (`LGPL-2.1.txt`); some of the codec libraries GPL-2.0 or later (`GPL-2.0.txt`), as packaged by Ubuntu 22.04 | https://packages.ubuntu.com/jammy/gstreamer1.0-libav and https://gstreamer.freedesktop.org |
 | WebKitGTK, GTK and the other shared libraries copied into the AppImage by linuxdeploy | LGPL-2.1 or later (`LGPL-2.1.txt`) and their respective licenses, as packaged by Ubuntu 22.04 | https://packages.ubuntu.com/jammy/ |
 
 FFmpeg, mpv, yt-dlp and Deno run as separate programs; Vid-Ripper only starts them. The

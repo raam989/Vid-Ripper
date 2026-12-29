@@ -154,6 +154,11 @@ fn hex_string(bytes: &[u8]) -> String {
 
 /// Download a thumbnail from a URL and save it.
 pub fn save_thumb_from_url(url: &str) -> Option<String> {
+    // if the page had no picture, the interface sends a frame of the video like this
+    if let Some(data) = url.strip_prefix("data:image/jpeg;base64,") {
+        use base64::Engine;
+        return save_thumb_bytes(&base64::engine::general_purpose::STANDARD.decode(data).ok()?, &thumb_dir());
+    }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
     }

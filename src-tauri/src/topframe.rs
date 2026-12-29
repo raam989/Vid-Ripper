@@ -30,17 +30,66 @@ pub fn watch(win: &WebviewWindow, _blocks: impl Fn(&str) -> bool + Send + 'stati
 #[cfg(windows)]
 pub fn watch(_win: &WebviewWindow, _blocks: impl Fn(&str) -> bool + Send + 'static) {}
 
-/// The `load-changed` signal is only for the main frame; the loading of a forbidden page stops
-/// before the current page would disappear.
+/// On Linux we decide when the server answers: only here can we tell if it is the main frame, and
+/// this gives the new address (at `load-changed` the web view still has the old one). The current
+/// page is still there and stays after blocking; server-side redirects end up here too.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn watch(win: &WebviewWindow, blocks: impl Fn(&str) -> bool + Send + 'static) {
-    use webkit2gtk::{LoadEvent, WebViewExt};
+    use webkit2gtk::glib::prelude::Cast;
+    use webkit2gtk::{PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt, WebViewExt};
     let _ = win.with_webview(move |w| {
-        w.inner().connect_load_changed(move |view, event| {
-            if matches!(event, LoadEvent::Started | LoadEvent::Redirected) && view.uri().is_some_and(|u| blocks(&u)) {
-                view.stop_loading();
+        w.inner().connect_decide_policy(move |_, decision, kind| {
+            if kind != PolicyDecisionType::Response {
+                return false;
             }
+            let Some(d) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
+            let url = d.request().and_then(|r| r.uri());
+            if d.is_main_frame_main_resource() && url.is_some_and(|u| blocks(&u)) {
+                d.ignore();
+                return true;
+            }
+            false
         });
+    });
+}
+
+/// Tells when the page's process in the window has stopped (the bar's buttons don't work then).
+/// Not needed on Mac: Tauri reloads the page by itself there.
+#[cfg(target_os = "macos")]
+pub fn on_crash(_win: &WebviewWindow, _crashed: impl Fn() + Send + 'static) {}
+
+#[cfg(windows)]
+pub fn on_crash(win: &WebviewWindow, crashed: impl Fn() + Send + 'static) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    };
+    use webview2_com::ProcessFailedEventHandler;
+    let _ = win.with_webview(move |w| unsafe {
+        let Ok(view) = w.controller().CoreWebView2() else { return };
+        let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            if let Some(args) = args {
+                args.ProcessFailedKind(&mut kind)?;
+            }
+            // it recovers from the failure of an embedded frame or the GPU process
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+            {
+                crashed();
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        let _ = view.add_ProcessFailed(&handler, &mut token);
+    });
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn on_crash(win: &WebviewWindow, crashed: impl Fn() + Send + 'static) {
+    use webkit2gtk::WebViewExt;
+    let _ = win.with_webview(move |w| {
+        w.inner().connect_web_process_terminated(move |_, _| crashed());
     });
 }
 

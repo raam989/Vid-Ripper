@@ -89,6 +89,8 @@ export function explainError(msg: string, cookieBrowser = "Nincs"): [string, boo
   } else if (has("vr-no-video")) {
     // the mark of the Rust side (ytdlp.rs NO_VIDEO): there is no technical detail worth showing
     return [t("Ezen az oldalon nem találtam letölthető videót. Az oldal valószínűleg csak a lejátszás indításakor tölti be: ha a linket egyedül illeszted be, böngészőablakban is megkereshető."), false];
+  } else if (has("vr-browser-crashed")) {
+    return [t("Az oldal ablaka váratlanul leállt, ezért bezártam. Próbáld újra; ha megint leáll, ezen az oldalon a böngészőablakos keresés nem működik."), false];
   } else if (has("invalid data found when processing input")) {
     text = t("A szerver nem videót küldött. Lehet, hogy a videó linkje lejárt: kérd le újra a videó adatait, és próbáld újra.");
     retry = false;
@@ -144,7 +146,7 @@ export function browserHelps(msg: string): boolean {
  *  the one the user saw. Makes no sense for direct video links. */
 export function maybeWrongVideo(link: string, v: { extractor: string; media_url: string | null; is_live: boolean }): boolean {
   if (v.is_live || isYoutubeUrl(link) || /\.(mp4|m3u8|mpd|webm|mkv|mov|m4v|mp3|m4a)\/?$/i.test(link.split(/[?#]/)[0])) return false;
-  return !!v.media_url || v.extractor.toLowerCase() === "generic";
+  return !!v.media_url || ["generic", "html5", "html5mediaembed"].includes(v.extractor.toLowerCase());
 }
 
 /** The name of the cookie browser in the UI (by its settings.json key, see browsers.rs). */

@@ -225,6 +225,8 @@ pub struct VideoInfo {
     /// and the usual browser name (for a video found in the browser window)
     referer: Option<String>,
     user_agent: Option<String>,
+    /// on unknown sites the title to write into the file (yt-dlp only knows the file name there)
+    file_title: Option<String>,
 }
 
 fn summarize(url: &str, info: &Value, name_style: &str) -> VideoInfo {
@@ -337,7 +339,10 @@ pub fn fetch(
     // function)
     let _done = Finish(running, fetch_id);
     let flat = ["--flat-playlist", "--playlist-end", "100"];
-    let first = run_json(running, fetch_id, url, cookie_browser, &flat, Some(on_message));
+    let mut first = run_json(running, fetch_id, url, cookie_browser, &flat, Some(on_message));
+    if let Ok(info) = &mut first {
+        sniff::drop_title_numbers(info);
+    }
     if first.as_ref().err().is_some_and(|e| e == "cancelled") {
         return Err("cancelled".into());
     }
@@ -448,7 +453,9 @@ fn find_on_page(
     let fake = ad || single && cands.iter().any(|c| c.bogus);
     cands.retain(|c| !c.bogus);
     if single && let Some(c) = cands.first().filter(|c| sniff::trusted(c, scan.duration)) {
-        return Ok(Some(build_info(c, base, &scan.title, page_url, name_style, true)));
+        let mut v = build_info(c, base, &scan.title, page_url, name_style, true);
+        add_picture(&mut v, c);
+        return Ok(Some(v));
     }
     let known = cands.len();
     let referer = format!("Referer:{page_url}");
@@ -472,13 +479,15 @@ fn find_on_page(
     };
     let build = |i: usize| build_info(&cands[i], base, &scan.title, page_url, name_style, single);
     let mut out = build(best);
-    if !clear {
+    if clear {
+        add_picture(&mut out, &cands[best]);
+    } else {
         let picked: Vec<&sniff::Candidate> = order.iter().map(|i| &cands[*i]).collect();
         let previews = sniff::previews(&picked);
         check()?;
         out.choices = order.iter().map(|i| build(*i)).collect();
         for (v, p) in out.choices.iter_mut().zip(previews) {
-            v.preview = p;
+            v.set_preview(p);
         }
     }
     Ok(Some(out))
@@ -518,10 +527,29 @@ pub fn from_browser(running: &Running, id: &str, link: &str, mut found: browser:
         let previews = sniff::previews(&good.iter().collect::<Vec<_>>());
         out.choices = good.iter().map(&build).collect();
         for (v, p) in out.choices.iter_mut().zip(previews) {
-            v.preview = p;
+            v.set_preview(p);
         }
+    } else {
+        add_picture(&mut out, first);
     }
     Ok(out)
+}
+
+impl VideoInfo {
+    /// A frame of the video: for the picker, and also the video's picture if the page has none.
+    fn set_preview(&mut self, frame: Option<String>) {
+        if self.thumbnail.is_empty() {
+            self.thumbnail = frame.clone().unwrap_or_default();
+        }
+        self.preview = frame;
+    }
+}
+
+/// A frame of the video, if the page has no picture for it.
+fn add_picture(v: &mut VideoInfo, c: &sniff::Candidate) {
+    if v.thumbnail.is_empty() {
+        v.set_preview(sniff::previews(&[c]).pop().flatten());
+    }
 }
 
 /// The link the page advertises as a video is not a video, and there is nothing else (the UI
@@ -553,6 +581,7 @@ fn build_info(c: &sniff::Candidate, base: Option<&Value>, page_title: &str, page
         info["_vr_media_url"] = Value::String(c.url.clone());
     }
     let mut v = summarize(page_url, &info, name_style);
+    v.file_title = Some(v.title.clone()).filter(|t| !t.is_empty());
     v.media_height = c.height;
     // a single file of unknown quality: the measured height is shown and goes into the file name
     // (the format selector accepts videos of unknown height too)
@@ -651,6 +680,9 @@ pub struct JobSpec {
     /// it)
     #[serde(default)]
     pub user_agent: Option<String>,
+    /// on unknown sites the title to write into the file
+    #[serde(default)]
+    pub file_title: Option<String>,
     #[serde(default)]
     pub name_style: String,
     /// SponsorBlock: (mode, categories) if requested; mode: "remove", "fade", "mark"
@@ -864,6 +896,11 @@ fn job_args(job: &JobSpec, with_sub: bool, progress_file: &Path) -> Vec<String> 
         a.extend(["--sponsorblock-chapter-title".into(), "[SponsorBlock]: %(category_names)l".into()]);
     }
     if job.embed_meta {
+        if let Some(title) = job.file_title.as_deref().filter(|t| !t.is_empty()) {
+            // the backslash is special in the replacement text
+            a.extend(["--replace-in-metadata", "title", r"(?s)\A.+\Z"].map(String::from));
+            a.push(title.replace('\\', r"\\"));
+        }
         a.extend(["--embed-metadata", "--embed-chapters"].map(String::from));
         if !job.live {
             a.push("--embed-thumbnail".into());
@@ -1529,7 +1566,8 @@ mod tests {
         let v = get("tobb");
         assert!(v.kind == "video" && v.media_url == film && v.choices.is_empty());
         let v = get("csakreklam");
-        assert!(v.kind == "video" && v.duration == Some(15.0));
+        assert!(v.kind == "video" && v.duration == Some(15.0) && v.title == "Teszt oldal" && v.thumbnail.starts_with("data:image/jpeg"));
+        assert!(v.file_title.as_deref() == Some("Teszt oldal") && v.extractor.to_lowercase().starts_with("html5"));
         let v = get("token");
         assert!(v.media_url == Some(format!("{root}/film.mp4/?t=1")) && v.choices.is_empty() && v.title == "Tokenes film");
         let ch: Channel<String> = Channel::new(|_| Ok(()));

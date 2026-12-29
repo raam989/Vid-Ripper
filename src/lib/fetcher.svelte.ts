@@ -42,6 +42,8 @@ export interface VideoInfo {
   /** headers needed for the direct video link if the browser window found it (else null) */
   referer: string | null;
   user_agent: string | null;
+  /** on unknown sites the title to write into the file (otherwise null) */
+  file_title: string | null;
 }
 
 export const fetcher = $state({ busy: false, pct: 0, stage: "", t0: 0 });

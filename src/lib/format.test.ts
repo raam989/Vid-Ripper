@@ -104,6 +104,7 @@ describe("böngészőablakos keresés", () => {
   it("a „Nem ez az?” link csak ott látszik, ahol a találat bizonytalan", () => {
     const v = { extractor: "Generic", media_url: null, is_live: false };
     expect(maybeWrongVideo("https://a.hu/video/1", v)).toBe(true);
+    expect(maybeWrongVideo("https://a.hu/video/1", { ...v, extractor: "HTML5MediaEmbed" })).toBe(true);
     expect(maybeWrongVideo("https://a.hu/film.mp4?x=1", v)).toBe(false);
     expect(maybeWrongVideo("https://a.hu/video/1", { ...v, is_live: true })).toBe(false);
     expect(maybeWrongVideo("https://vimeo.com/1", { ...v, extractor: "Vimeo" })).toBe(false);

@@ -50,6 +50,8 @@ export interface Job {
   referer: string | null;
   /** for a video found in the browser window: the browser's name (the link may be tied to it) */
   userAgent: string | null;
+  /** on unknown sites the title to write into the file (yt-dlp only knows the file name there) */
+  fileTitle: string | null;
   subFailed: boolean;
   /** SponsorBlock: [mode, categories], if requested */
   sponsorblock: [string, string[]] | null;
@@ -88,7 +90,7 @@ export interface MergeGroup {
 export interface GroupSpec { name: string; keep: boolean; fade: number; folder: string }
 
 export type NewJob = Pick<Job, "url" | "folder" | "basename" | "audio" | "kbps" | "height" | "title" | "uploader" | "thumbnail" | "uploadDate" | "duration">
-  & Partial<Pick<Job, "hdr" | "clip" | "sub" | "subPref" | "lazy" | "referer" | "userAgent" | "sourceUrl" | "sponsorblock" | "live" | "liveFromStart" | "mergeGroup" | "mergeIndex">>;
+  & Partial<Pick<Job, "hdr" | "clip" | "sub" | "subPref" | "lazy" | "referer" | "userAgent" | "fileTitle" | "sourceUrl" | "sponsorblock" | "live" | "liveFromStart" | "mergeGroup" | "mergeIndex">>;
 
 type JobEvent =
   | { kind: "progress"; pct: number | null; speed: number | null; eta: number | null }
@@ -176,7 +178,7 @@ const pickLive = (spec: NewJob) => ({ live: !!spec.live, liveFromStart: !!spec.l
 
 function newJob(spec: NewJob): Job {
   return {
-    hdr: false, clip: null, sub: null, subPref: null, lazy: false, referer: null, userAgent: null, sponsorblock: null,
+    hdr: false, clip: null, sub: null, subPref: null, lazy: false, referer: null, userAgent: null, fileTitle: null, sponsorblock: null,
     ...spec, sourceUrl: spec.sourceUrl || spec.url, id: `job${Date.now()}_${++counter}`, state: "waiting",
     pct: 0, text: t("Várakozik"), canCancel: true, retryOk: true, path: null, error: null, entryId: null,
     subFailed: false, fadeFailed: false, liveSecs: -1, liveStopping: false,
@@ -227,7 +229,7 @@ async function startJob(job: Job) {
         kbps: job.kbps, height: job.height, cookie_browser: app.settings.cookie_browser ?? "Nincs",
         temp_local: app.settings.temp_local !== false, temp_dir: app.settings.temp_dir ?? null,
         hdr: job.hdr, clip: job.clip, sub: job.sub, sub_pref: job.subPref, lazy: job.lazy,
-        referer: job.referer, user_agent: job.userAgent, name_style: app.settings.name_style ?? "date_title",
+        referer: job.referer, user_agent: job.userAgent, file_title: job.fileTitle, name_style: app.settings.name_style ?? "date_title",
         sponsorblock: job.sponsorblock, embed_meta: app.settings.embed_metadata !== false,
         sb_fade_before: app.settings.sb_fade_before ?? 1, sb_card: app.settings.sb_card_seconds ?? 2,
         sb_fade_after: app.settings.sb_fade_after ?? 1, sb_text: sbCardText(),
@@ -331,8 +333,8 @@ async function jobDone(job: Job, path: string, size: number | null) {
   if (job.uploadDate) entry.upload_date = job.uploadDate;
   if (job.duration) entry.duration = job.duration;
   try {
-    if (app.settings.history_limit !== 0 && job.thumbnail) {
-      const thumb = await invoke<string | null>("save_thumb", { url: job.thumbnail }).catch(() => null);
+    if (app.settings.history_limit !== 0) {
+      const thumb = await invoke<string | null>("save_thumb", { url: job.thumbnail, path }).catch(() => null);
       if (thumb) entry.thumb = thumb;
     }
     const list = await invoke<Entry[]>("history_add", { entry });
@@ -487,7 +489,7 @@ function toDict(j: Job) {
     url: j.url, source_url: j.sourceUrl, height: j.height, folder: j.folder, basename: j.basename,
     audio: j.audio, kbps: j.kbps, uploader: j.uploader, title: j.title, hdr: j.hdr, clip: j.clip,
     sub: j.sub, sponsorblock: j.sponsorblock, embed_meta: app.settings.embed_metadata !== false,
-    upload_date: j.uploadDate, duration: j.duration, lazy: j.lazy, sub_pref: j.subPref, referer: j.referer, user_agent: j.userAgent,
+    upload_date: j.uploadDate, duration: j.duration, lazy: j.lazy, sub_pref: j.subPref, referer: j.referer, user_agent: j.userAgent, file_title: j.fileTitle,
     merge_group: groupDict(j),
   };
 }
@@ -536,7 +538,7 @@ export function restoreQueue(saved: any[]) {
       audio: !!d.audio, kbps: d.kbps, height: d.height ?? null, title: d.title || "",
       uploader: d.uploader || "", thumbnail: "", uploadDate: d.upload_date || "", duration: d.duration ?? null,
       hdr: !!d.hdr, clip: d.clip ?? null, sub: d.sub ?? null, subPref: d.sub_pref ?? null,
-      lazy: !!d.lazy, referer: d.referer ?? null, userAgent: d.user_agent ?? null, sponsorblock: d.sponsorblock ?? null,
+      lazy: !!d.lazy, referer: d.referer ?? null, userAgent: d.user_agent ?? null, fileTitle: d.file_title ?? null, sponsorblock: d.sponsorblock ?? null,
     }));
   }
   queueReady = true;

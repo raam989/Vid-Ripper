@@ -93,7 +93,7 @@
     } else if (app.settings.history_limit === 0) {
       parts.push(t("Az előzmények ki vannak kapcsolva"));
     } else if (entries.length) {
-      parts.push(t("{n} videó letöltve", { n: entries.length }));
+      parts.push(entries.length === 1 ? t("1 videó letöltve") : t("{n} videó letöltve", { n: entries.length }));
     }
     return parts.join(" · ") || t("Az elkészült letöltéseid itt jelennek meg.");
   });
