@@ -18,7 +18,7 @@ More about the app: [raam989.github.io](https://raam989.github.io/apps/vid-rippe
 
 [Magyar leírás lent](#magyarul)
 
-![Downloader](docs/downloader.png)
+![Downloader](docs/downloader.webp)
 
 ## Features
 
@@ -45,9 +45,19 @@ More about the app: [raam989.github.io](https://raam989.github.io/apps/vid-rippe
 - Built-in yt-dlp and deno updater, so sites keep working without a new app version
 - A notice in the app when a new release is available
 
-| Library | Settings |
+| Library | Downloads in progress |
 |---|---|
-| ![Library](docs/library.png) | ![Settings](docs/settings.png) |
+| ![Library](docs/library.webp) | ![Downloads in progress](docs/downloads.webp) |
+
+| Several videos at once | Merging videos |
+|---|---|
+| ![Several videos at once](docs/several-videos.webp) | ![Merging videos](docs/merge.webp) |
+
+| Search in a browser window | Settings |
+|---|---|
+| ![Search in a browser window](docs/browser-window.webp) | ![Settings](docs/settings.webp) |
+
+<sub>The videos in the screenshots are made-up examples; photos from [Pexels](https://www.pexels.com).</sub>
 
 ## Download
 
