@@ -12,6 +12,7 @@ export const CHANGELOG: Release[] = [
       "Okosabb szimatolás: az app jobban működik az ismeretlen oldalakon, kiszűri a reklámokat és az oldal fő videóját választja. Ha több videó is szóba jön, te választhatsz közülük.",
       "Új funkció: Keresés böngészőablakban. Ha az app nem találja a videót, az oldal megnyitható egy külön ablakban: indítsd el ott a videót, jelöld ki a lejátszó ablakot, ebből tudni fogja az app, hogy itt kell keresnie a videót.",
       "A Könyvtárban a videókhoz új bélyegkép készíthető a videó egy véletlen kockájából.",
+      "Új ikon és új kép a Névjegyben: megérkezett a Vid-Ripper mosómedvéje.",
     ],
   },
   {
